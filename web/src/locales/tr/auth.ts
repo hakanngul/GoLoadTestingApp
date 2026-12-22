@@ -1,0 +1,76 @@
+import type en from '../en/auth.ts';
+import type { Messages } from '../types.ts';
+
+const auth: Messages<typeof en> = {
+  fields: {
+    fullName: 'Ad soyad',
+    email: 'E-posta',
+    password: 'Parola',
+    confirmPassword: 'Parolayı doğrulayın',
+    newPassword: 'Yeni parola',
+    confirmNewPassword: 'Yeni parolayı doğrulayın',
+    securityQuestion: 'Güvenlik sorusu',
+    answer: 'Cevap',
+  },
+  validation: {
+    passwordLength: 'Parola {{min}} ile {{max}} karakter arasında olmalı',
+    emailRequired: 'E-posta zorunlu',
+    emailInvalid: 'Geçerli bir e-posta adresi girin',
+    nameRequired: 'Ad soyad zorunlu',
+    nameTooLong: 'Ad soyad en fazla {{max}} karakter olabilir',
+    questionLength: 'Güvenlik sorusu {{min}} ile {{max}} karakter arasında olmalı',
+    answerRequired: 'Güvenlik sorusunun cevabı zorunlu',
+    answerTooLong: 'Güvenlik sorusunun cevabı en fazla {{max}} karakter olabilir',
+    passwordsMismatch: 'Parolalar eşleşmiyor',
+    answerEmpty: 'Cevap zorunlu',
+  },
+  connecting: 'Bağlanılıyor…',
+  login: {
+    title: 'Giriş yap',
+    submit: 'Giriş yap',
+    busy: 'Giriş yapılıyor…',
+    forgot: 'Parolamı unuttum',
+    createAccount: 'Hesap oluştur',
+    noAccount: 'Hesabınız yok mu? Bir superadmin’e sorun.',
+    withToken: 'Erişim token’ı ile giriş yap',
+  },
+  register: {
+    title: 'Hesap oluştur',
+    passwordHint: 'En az {{min}} karakter.',
+    questionHint: 'Kendi sorunuzu yazın. Parolanızı unutursanız bu soru sorulur.',
+    questionPlaceholder: 'ör. İlk öğretmenimin adı neydi?',
+    answerHint: 'Büyük/küçük harf duyarlı değil.',
+    failed: 'Hesap oluşturulamadı',
+    submit: 'Hesap oluştur',
+    busy: 'Oluşturuluyor…',
+    haveAccount: 'Zaten hesabınız var mı?',
+    signIn: 'Giriş yap',
+  },
+  forgot: {
+    title: 'Parolamı unuttum',
+    intro: 'E-postanızı girin. Kayıt olurken belirlediğiniz güvenlik sorusu size sorulacak.',
+    noQuestion: 'Bu e-posta için güvenlik sorusu belirlenmemiş. Parolanızı sıfırlaması için bir superadmin’e başvurun.',
+    continue: 'Devam',
+    checking: 'Kontrol ediliyor…',
+    back: 'Girişe dön',
+    resetTitle: 'Parolayı sıfırla',
+    change: 'Parolayı değiştir',
+    changing: 'Değiştiriliyor…',
+    anotherEmail: 'Başka bir e-posta kullan',
+    changed: 'Parolanız değiştirildi. Yeni parolayla giriş yapın.',
+  },
+  token: {
+    title: 'Token ile giriş yap',
+    intro: 'Sunucuda ayarlanan ana token’ı veya bir API token’ını girin.',
+    label: 'Erişim token’ı',
+    invalidTitle: 'Geçersiz erişim token’ı',
+    invalid:
+      'Sunucu bu token’ı reddetti. Master’ın <mono>-token</mono> bayrağıyla (veya <mono>GOLOAD_TOKEN</mono> ile) eşleşmeli ya da geçerli bir API token’ı olmalı.',
+    submit: 'Giriş yap',
+    busy: 'Doğrulanıyor…',
+    storage: 'Token, çıkış yapana kadar bu tarayıcının yerel depolamasında tutulur.',
+    withEmail: 'E-posta ve parola ile giriş yap',
+  },
+};
+
+export default auth;

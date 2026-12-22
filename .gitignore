@@ -1,0 +1,90 @@
+# Binaries / build output
+bin/
+dist/
+build/
+out/
+/goloadtest
+/cmd/goloadtest/goloadtest
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Coverage / profiling
+coverage.*
+*.prof
+*.pprof
+.playwright-mcp
+
+# Go workspace / vendor
+go.work
+go.work.sum
+vendor/
+
+# Frontend (web/)
+node_modules/
+web/dist/
+web/build/
+web/coverage/
+web/screenshots/
+.pnpm-store/
+.vite/
+*.tsbuildinfo
+.cache/
+.parcel-cache/
+.eslintcache
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+!deploy/env.example
+*.pem
+*.key
+.env.goload-secret
+*.p12
+*.pfx
+
+# Local SQLite store (make serve), with its -wal / -shm files
+goload.db*
+*.sqlite
+*.sqlite3
+
+# Archives / test artifacts
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+test-results/
+playwright-report/
+
+# Logs / temp / reports generated locally
+*.log
+tmp/
+*.tmp
+junit*.xml
+
+# Local database backups (contain test data and secrets)
+backups/
+

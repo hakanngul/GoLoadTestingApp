@@ -1,0 +1,158 @@
+/* Capacity page (CapacityPage.tsx). */
+.cap-filters {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cap-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 24px;
+}
+.cap-row .field.grow {
+  flex: 1 1 320px;
+}
+.cap-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+}
+.cap-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 2px 0 10px;
+  gap: 2px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  font-size: 12px;
+}
+.cap-chip button {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.cap-chip button:hover {
+  background: var(--surface-3);
+}
+.cap-add {
+  width: auto;
+  min-width: 150px;
+}
+.cap-select {
+  width: auto;
+  min-width: 150px;
+  max-width: 260px;
+}
+.cap-date {
+  width: 140px;
+}
+.cap-num {
+  width: 84px;
+  display: inline-block;
+}
+.cap-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cap-criterion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  min-height: 30px;
+}
+.cap-note {
+  margin: 0;
+}
+.cap-updating {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* KPI sub lines: the second line may be long, so each one is clipped alone. */
+.cap-sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Capacity curve */
+.cap-scatter .recharts-scatter-symbol {
+  cursor: pointer;
+}
+.cap-hint {
+  padding: 0 14px 8px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.cap-mini-title {
+  padding: 4px 14px 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* Tables */
+.t tr.cap-click {
+  cursor: pointer;
+}
+.t th button.cap-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.t th button.cap-sort:hover,
+.t th button.cap-sort.on {
+  color: var(--text);
+}
+.t th.num button.cap-sort {
+  flex-direction: row-reverse;
+}
+.cap-ok {
+  font-weight: 700;
+}
+.cap-pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-3);
+}
+.cap-pager .spacer {
+  flex: 1;
+}
+.cap-more {
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+}

@@ -1,0 +1,350 @@
+/* Operational dashboard widgets (ops.tsx, ops-health.tsx, ops-trend.tsx). */
+
+.ops-muted {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.ops-note {
+  margin: 10px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ops-bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+.ops-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.ops-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+.ops-scope-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ops-flush-x {
+  margin: 0 -14px;
+}
+
+/* Workers */
+.ops-row-lost td {
+  background: var(--bad-soft);
+}
+.dash-table tbody tr.ops-row-lost.clickable:hover td {
+  background: var(--bad-soft);
+  filter: brightness(1.1);
+}
+.ops-lost-icon {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 6px;
+  color: var(--bad);
+}
+/* Workers: in-process generator panel */
+.ops-local {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.ops-local-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+.ops-local-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+}
+.ops-local-stats dt {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.ops-local-stats dd {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ops-local .ops-note {
+  margin: 0;
+}
+.ops-note code {
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+a.dash-status {
+  text-decoration: none;
+}
+a.dash-status:hover {
+  filter: brightness(1.15);
+}
+.dash-table td.ops-endpoint {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+}
+
+/* Health */
+.ops-pop-wrap {
+  position: relative;
+}
+.ops-health {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.ops-health.wide {
+  flex-direction: row;
+  align-items: center;
+}
+.ops-health-score {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.ops-health-label {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.ops-gauge {
+  position: relative;
+}
+.ops-gauge-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+}
+.ops-gauge-text b {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+.ops-gauge-text small {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.ops-checks {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.ops-checks li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ops-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-3);
+}
+.ops-check.ok {
+  color: var(--good);
+}
+.ops-check.warn {
+  color: var(--warn);
+}
+.ops-check.bad {
+  color: var(--bad);
+}
+.ops-info {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.ops-info:hover,
+.ops-info[aria-expanded='true'] {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.ops-info:focus-visible {
+  outline: 2px solid var(--dash-accent);
+  outline-offset: 1px;
+}
+.ops-pop {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  left: 0;
+  max-height: 360px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ops-pop p {
+  margin: 0 0 8px;
+}
+.ops-pop ul {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.ops-formula-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ops-formula-head span,
+.ops-formula-detail {
+  color: var(--text-2);
+}
+.ops-formula-foot {
+  margin: 0 !important;
+  color: var(--text-2);
+}
+
+/* Trend */
+.ops-trend-chart {
+  width: 100%;
+}
+.ops-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-bottom: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.ops-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ops-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+.ops-warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.ops-warn svg {
+  flex: none;
+}
+
+/* Alerts */
+.ops-alerts {
+  display: grid;
+  gap: 8px;
+  max-height: 340px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.ops-alert {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+.ops-alert.critical {
+  border-left-color: var(--bad);
+}
+.ops-alert.warning {
+  border-left-color: var(--warn);
+}
+.ops-alert.info {
+  border-left-color: var(--dash-blue);
+}
+.ops-alert-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ops-alert-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+.ops-alert-time {
+  flex: none;
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ops-alert-desc {
+  color: var(--text-2);
+}

@@ -1,0 +1,367 @@
+/* ==========================================================================
+   Card grid (CardGrid.tsx).
+
+   12 columns. Items take their width from data-span (never inline), so the
+   media queries below can override it:
+     >= 1440px         as stored
+     1024px - 1439px   spans 2/3/4 -> 6, spans 6/8/12 -> 12
+     < 1024px          everything 12
+   ========================================================================== */
+.dgrid-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dgrid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+.dgrid-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  grid-column: span 12;
+}
+.dgrid-item[data-span='2'] {
+  grid-column: span 2;
+}
+.dgrid-item[data-span='3'] {
+  grid-column: span 3;
+}
+.dgrid-item[data-span='4'] {
+  grid-column: span 4;
+}
+.dgrid-item[data-span='6'] {
+  grid-column: span 6;
+}
+.dgrid-item[data-span='8'] {
+  grid-column: span 8;
+}
+.dgrid-item[data-span='12'] {
+  grid-column: span 12;
+}
+
+@media (min-width: 1024px) and (max-width: 1439.98px) {
+  .dgrid-item[data-span='2'],
+  .dgrid-item[data-span='3'],
+  .dgrid-item[data-span='4'] {
+    grid-column: span 6;
+  }
+  .dgrid-item[data-span='6'],
+  .dgrid-item[data-span='8'],
+  .dgrid-item[data-span='12'] {
+    grid-column: span 12;
+  }
+}
+@media (max-width: 1023.98px) {
+  .dgrid-item[data-span] {
+    grid-column: span 12;
+  }
+}
+
+/* The widget itself fills the item (and the frame in customize mode). */
+.dgrid-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.dgrid-body > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ---------- customize mode ---------- */
+.dgrid-item.framed {
+  background: var(--surface-2);
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  transition: opacity 120ms ease;
+}
+.dgrid-item.framed .dgrid-body {
+  padding: 8px;
+  min-height: 96px;
+  pointer-events: none; /* fallback for browsers without `inert` */
+  user-select: none;
+}
+.dgrid-item.dragging {
+  opacity: 0.4;
+  border-color: var(--dash-accent);
+}
+
+.dgrid-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 8px;
+  border-bottom: 1px dashed var(--border-strong);
+}
+.dgrid-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dgrid-handle,
+.dgrid-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.dgrid-handle {
+  cursor: grab;
+}
+.dgrid-handle:active {
+  cursor: grabbing;
+}
+.dgrid-handle:hover,
+.dgrid-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.dgrid-btn.danger:hover:not(:disabled) {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.dgrid-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.dgrid-handle:focus-visible,
+.dgrid-btn:focus-visible,
+.dgrid-size:focus-visible,
+.dgrid-add:focus-visible,
+.dgrid-reset:focus-visible {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.dgrid-size {
+  flex: none;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* ---------- drop indicator ---------- */
+/* Vertical bar before the hovered item ... */
+.dgrid-item.drop-before::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -9px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--dash-accent);
+  pointer-events: none;
+}
+/* ... horizontal bar above it when the item takes a whole row. */
+.dgrid-item.drop-before[data-span='12']::before {
+  top: -9px;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 4px;
+}
+@media (min-width: 1024px) and (max-width: 1439.98px) {
+  .dgrid-item.drop-before[data-span='6']::before,
+  .dgrid-item.drop-before[data-span='8']::before {
+    top: -9px;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    width: auto;
+    height: 4px;
+  }
+}
+@media (max-width: 1023.98px) {
+  .dgrid-item.drop-before[data-span]::before {
+    top: -9px;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    width: auto;
+    height: 4px;
+  }
+}
+
+/* The drop zone after the last widget (always there in customize mode so the
+   layout does not jump when a drag starts). */
+.dgrid-end {
+  position: relative;
+  grid-column: 1 / -1;
+  height: 28px;
+  border-radius: 8px;
+}
+.dgrid-end.active {
+  border: 1px dashed var(--border-strong);
+}
+.dgrid-end.drop-before {
+  border-color: var(--dash-accent);
+  background: var(--accent-soft);
+}
+.dgrid-end.drop-before::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  right: 8px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: var(--dash-accent);
+}
+
+/* ---------- empty state ---------- */
+.dgrid-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+}
+.dgrid-empty strong {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* ---------- add widgets tray ---------- */
+.dgrid-tray {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.dgrid-tray-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.dgrid-tray-head h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.dgrid-tray-empty {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.dgrid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dgrid-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.dgrid-card-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dgrid-card-text strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.dgrid-card-text span {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.dgrid-add,
+.dgrid-reset {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.dgrid-add:hover,
+.dgrid-reset:hover {
+  background: var(--surface-3);
+}
+.dgrid-add {
+  border-color: var(--dash-accent);
+  color: var(--text);
+}
+
+/* Screen-reader-only live region. */
+.dgrid-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dgrid-item.framed {
+    transition: none;
+  }
+}
