@@ -12,6 +12,9 @@
 //
 // The binary then accepts the goloadtest commands:
 //
+// OnStart logs a user in once, Weighted mixes behaviours and User.WebSocket
+// speaks WebSocket.
+//
 //	go run . run browse    # headless, exit code for CI
 //	go run . serve         # web UI and API
 //	go run . worker        # load generator for a master (same binary)

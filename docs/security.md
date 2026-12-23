@@ -39,7 +39,7 @@ Before any test against a shared or production system:
 
 That token is the master (admin) token. For CI and agents, mint scoped API tokens (`read`, `run`, `write`, `admin`) with `POST /api/tokens` instead; they are stored only as SHA-256 hashes, can expire, are revoked immediately with `DELETE /api/tokens/{id}`, and every run records who started it (`started_by`). See the README section "API tokens and audit".
 
-With `-token` set, user accounts are active too: email and password sign-in with two roles, `superadmin` (admin scope) and `member` (write scope). Only superadmins manage users, API tokens of other users, the settings and the notification channels. There is no multi-tenancy. Port 8080 is plain HTTP. Put TLS in front of it (a reverse proxy, an ALB, or SSM port forwarding as described in docs/aws.md) whenever the network between you and the master is not trusted.
+With `-token` set, user accounts are active too: email and password sign-in with two roles, `superadmin` (admin scope) and `member` (write scope). Only superadmins manage users, API tokens of other users, the settings and the notification channels. There is no multi-tenancy. Port 8080 is plain HTTP. Put TLS in front of it (a reverse proxy, an ALB, or SSM port forwarding) whenever the network between you and the master is not trusted.
 
 ## Settings and audit log
 

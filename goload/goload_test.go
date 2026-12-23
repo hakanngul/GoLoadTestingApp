@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol/executor"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol/httpx"
@@ -148,5 +150,101 @@ func TestStepNamesAreBounded(t *testing.T) {
 func TestInvalidDefinition(t *testing.T) {
 	if err := register("t-nobase", func(*User) error { return nil }, nil); err == nil {
 		t.Error("a scenario without BaseURL was accepted")
+	}
+}
+
+// iterations runs n iterations of one virtual user, as the closed model does.
+func iterations(t *testing.T, n int, base string, fn Func, onStart Func) []string {
+	t.Helper()
+	e := newExecutor(&scenario.Scenario{Target: scenario.Target{BaseURL: base}}, fn, httpx.Options{})
+	e.onStart = onStart
+	defer e.close()
+	ctx := protocol.WithSession(context.Background(), protocol.NewSession())
+	var got []string
+	for range n {
+		e.Iterate(ctx, nil, time.Time{}, func(r protocol.Result) {
+			s := r.Step
+			if r.Err != nil {
+				s += " !" + r.Err.Error()
+			}
+			got = append(got, s)
+		})
+	}
+	return got
+}
+
+func TestOnStartRunsOncePerUser(t *testing.T) {
+	var auth []string
+	s := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		auth = append(auth, r.URL.Path+"="+r.Header.Get("Authorization"))
+	}))
+	defer s.Close()
+	calls := 0
+	got := iterations(t, 3, s.URL,
+		func(u *User) error { u.Get("/a"); return nil },
+		func(u *User) error {
+			if calls++; calls == 1 {
+				return errors.New("not yet")
+			}
+			u.Get("/login")
+			u.SetHeader("Authorization", "Bearer x")
+			return nil
+		})
+	want := "scenario !not yet,GET /login,GET /a,GET /a"
+	if strings.Join(got, ",") != want {
+		t.Errorf("steps = %v, want %s", got, want)
+	}
+	if strings.Join(auth, ",") != "/login=,/a=Bearer x,/a=Bearer x" {
+		t.Errorf("auth = %v", auth)
+	}
+}
+
+func TestWeighted(t *testing.T) {
+	var a, b, never int
+	fn := Weighted(
+		Task(3, func(*User) error { a++; return nil }),
+		Task(1, func(*User) error { b++; return nil }),
+		Task(0, func(*User) error { never++; return nil }),
+	)
+	for range 4000 {
+		if err := fn(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if never != 0 || a < 2700 || a > 3300 || a+b != 4000 {
+		t.Errorf("a=%d b=%d never=%d", a, b, never)
+	}
+}
+
+func TestWebSocket(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		for {
+			typ, msg, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			c.Write(r.Context(), typ, []byte("noise"))
+			c.Write(r.Context(), typ, append([]byte("echo "), msg...))
+		}
+	}))
+	defer s.Close()
+	got := iterations(t, 1, s.URL, func(u *User) error {
+		ws, err := u.WebSocket("/chat")
+		if err != nil {
+			return nil
+		}
+		ws.Send("hi")
+		if msg, err := ws.Expect("echo"); err != nil || msg != "echo hi" {
+			return fmt.Errorf("got %q, %v", msg, err)
+		}
+		return ws.Close()
+	}, nil)
+	if want := "WS /chat,WS /chat:receive"; strings.Join(got, ",") != want {
+		t.Errorf("steps = %v, want %s", got, want)
 	}
 }

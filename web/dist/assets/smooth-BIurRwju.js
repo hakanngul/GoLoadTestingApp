@@ -1,0 +1,1 @@
+function f(e,l=5){const n=[];let a=0;for(let t=0;t<e.length;t++)a+=e[t],t>=l&&(a-=e[t-l]),n.push(a/Math.min(t+1,l));return n}function i(e,l=5){if(e.length===0||l<1)return 0;const n=Math.min(l,e.length);let a=0,t=0;for(let r=0;r<e.length;r++)a+=e[r],r>=n&&(a-=e[r-n]),r>=n-1&&(t=Math.max(t,a/n));return t}export{i as p,f as t};

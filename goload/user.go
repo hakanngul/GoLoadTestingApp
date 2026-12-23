@@ -32,12 +32,15 @@ const (
 
 type codeExecutor struct {
 	fn        Func
+	onStart   Func
 	base      string
 	headers   map[string]string
 	timeout   time.Duration
 	cookies   bool
 	transport *http.Transport
 	client    http.Client // copied per iteration to attach the cookie jar
+	wsTr      *http.Transport
+	wsClient  http.Client // HTTP/1.1, for WebSocket handshakes
 
 	mu    sync.RWMutex
 	names map[string]bool
@@ -72,10 +75,19 @@ func newExecutor(sc *scenario.Scenario, fn Func, opts httpx.Options) *codeExecut
 			return nil
 		},
 	}
+	e.wsTr = httpx.NewTransport(sc.Target.InsecureSkipVerify, e.timeout, opts)
+	e.wsTr.ForceAttemptHTTP2 = false // the upgrade needs HTTP/1.1
+	e.wsClient = http.Client{
+		Transport:     newGuard(e.base, e.wsTr, opts),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	return e
 }
 
-func (e *codeExecutor) close() { e.transport.CloseIdleConnections() }
+func (e *codeExecutor) close() {
+	e.transport.CloseIdleConnections()
+	e.wsTr.CloseIdleConnections()
+}
 
 func (e *codeExecutor) stepName(name string) string {
 	e.mu.RLock()
@@ -95,16 +107,39 @@ func (e *codeExecutor) stepName(name string) string {
 
 // Iterate implements protocol.Executor.
 func (e *codeExecutor) Iterate(ctx context.Context, vars map[string]string, intended time.Time, sink func(protocol.Result)) {
-	client := e.client
+	// The session is the virtual user: the engine keeps one per user in the
+	// closed model.
+	ctx, session := protocol.EnsureSession(ctx)
+	client, wsClient := e.client, e.wsClient
 	if e.cookies {
-		var s *protocol.Session
-		ctx, s = protocol.EnsureSession(ctx)
-		client.Jar = s
+		client.Jar, wsClient.Jar = session, session
 	}
-	u := &User{ctx: ctx, e: e, client: &client, vars: vars, intended: intended, sink: sink}
-	err := u.call()
-	if err != nil && !u.failed && ctx.Err() == nil {
-		sink(protocol.Result{Step: "scenario", Err: err})
+	u := &User{ctx: ctx, e: e, session: session, client: &client, wsClient: &wsClient,
+		vars: vars, intended: intended, sink: sink}
+	defer u.closeSockets()
+	if e.onStart != nil && session.Values[startedKey] == nil {
+		u.run(e.onStart)
+		if u.failed || ctx.Err() != nil {
+			return
+		}
+		u.Store(startedKey, true)
+	}
+	u.run(e.fn)
+}
+
+// run calls fn and records its error, unless a request already failed.
+func (u *User) run(fn Func) {
+	err := func() (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				err = fmt.Errorf("panic: %v", p)
+			}
+		}()
+		return fn(u)
+	}()
+	if err != nil && !u.failed && u.ctx.Err() == nil {
+		u.failed = true
+		u.sink(protocol.Result{Step: "scenario", Err: err})
 	}
 }
 
@@ -154,15 +189,51 @@ type User struct {
 	intended time.Time // scheduled start, until the first request or think
 	sink     func(protocol.Result)
 	failed   bool
+
+	session  *protocol.Session
+	wsClient *http.Client
+	sockets  []*Socket
 }
 
-func (u *User) call() (err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("panic: %v", p)
-		}
-	}()
-	return u.e.fn(u)
+// Keys of the values goload keeps in a session.
+const (
+	startedKey = "goload.started"
+	headersKey = "goload.headers"
+)
+
+// Store keeps a value for this virtual user across iterations.
+func (u *User) Store(key string, value any) {
+	if u.session.Values == nil {
+		u.session.Values = map[string]any{}
+	}
+	u.session.Values[key] = value
+}
+
+// Load returns a value kept with Store, or nil.
+func (u *User) Load(key string) any { return u.session.Values[key] }
+
+// SetHeader adds a header to every later request of this virtual user,
+// e.g. Authorization after a login.
+func (u *User) SetHeader(name, value string) {
+	h, _ := u.Load(headersKey).(http.Header)
+	if h == nil {
+		h = http.Header{}
+		u.Store(headersKey, h)
+	}
+	h.Set(name, value)
+}
+
+// header returns the headers every request of this user starts with.
+func (u *User) header() http.Header {
+	h := http.Header{}
+	for k, v := range u.e.headers {
+		h.Set(k, v)
+	}
+	own, _ := u.Load(headersKey).(http.Header)
+	for k, v := range own {
+		h[k] = v
+	}
+	return h
 }
 
 // Context is cancelled when the run stops.
@@ -267,10 +338,7 @@ func (u *User) Delete(path string, opts ...RequestOption) *Response {
 // URL, or an absolute http(s) URL. body may be nil, a string, []byte, or any
 // other value, which is sent as JSON.
 func (u *User) Do(method, path string, body any, opts ...RequestOption) *Response {
-	q := request{headers: http.Header{}}
-	for k, v := range u.e.headers {
-		q.headers.Set(k, v)
-	}
+	q := request{headers: u.header()}
 	var payload []byte
 	var bodyErr error
 	switch b := body.(type) {
@@ -309,8 +377,7 @@ func (u *User) Do(method, path string, body any, opts ...RequestOption) *Respons
 	if res.Err == nil {
 		res.Err = q.verify(res)
 	}
-	u.failed = u.failed || res.Err != nil
-	u.sink(protocol.Result{Step: u.e.stepName(q.name), Status: res.Status, Latency: res.Duration, Bytes: n, Err: res.Err})
+	u.record(q.name, res.Status, res.Duration, n, res.Err)
 	return res
 }
 

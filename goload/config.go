@@ -27,6 +27,7 @@ type config struct {
 	model      scenario.LoadModel
 	stages     []LoadStage
 	maxVUs     int
+	onStart    Func
 	thresholds []map[string]any
 }
 
@@ -64,6 +65,12 @@ func Rate(stages ...LoadStage) Option {
 
 // MaxUsers caps the iterations in flight in the open model.
 func MaxUsers(n int) Option { return func(c *config) { c.maxVUs = n } }
+
+// OnStart runs fn once per virtual user before its first iteration, e.g. to
+// log in; keep what it obtains with SetHeader or Store (cookies are kept
+// automatically). If it fails, the iteration is skipped and fn is retried on
+// the next one. In the open model (Rate) every iteration is a new user.
+func OnStart(fn Func) Option { return func(c *config) { c.onStart = fn } }
 
 // Threshold fails the run unless metric (e.g. "latency.p95" in ms, or
 // "error_rate" from 0 to 1) compares to value with op (lt, lte, gt, gte).
@@ -104,6 +111,7 @@ func register(name string, fn Func, opts []Option) error {
 		YAML: y,
 		New: func(sc *scenario.Scenario, o httpx.Options) (protocol.Executor, func(), error) {
 			e := newExecutor(sc, fn, o)
+			e.onStart = c.onStart
 			return e, e.close, nil
 		},
 	})

@@ -35,6 +35,10 @@ type Session struct {
 	// seed identifies the last cookie record replayed into this session
 	// (see Seed); nil if none.
 	seed any
+
+	// Values is state a code scenario (package goload) keeps for this
+	// virtual user. Like the Session, one iteration uses it at a time.
+	Values map[string]any
 }
 
 // CookieSet is the cookies one response stored, with the URL they came

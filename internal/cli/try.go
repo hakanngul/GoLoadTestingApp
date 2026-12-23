@@ -45,7 +45,7 @@ func cmdTry(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "invalid scenario:\n%v\n", err)
 		return exitUsage
 	}
-	if raw, rerr := os.ReadFile(fs.Arg(0)); rerr == nil && scenario.UsesEnv(raw) {
+	if raw, rerr := os.ReadFile(fs.Arg(0)); rerr == nil && sc.Code == "" && scenario.UsesEnv(raw) {
 		fmt.Fprintln(stderr, "try: the scenario uses {{env.…}} values, which come from a GoLoad server's environments; save it on a server and use 'goloadtest remote run' (or replace the values)")
 		return exitUsage
 	}
