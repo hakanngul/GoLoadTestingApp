@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"flag"
@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/hakanngul/GoLoadTestingApp/internal/data"
-	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
 )
 
 func cmdValidate(args []string, stdout, stderr io.Writer) int {
@@ -20,13 +19,17 @@ func cmdValidate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "validate: expected exactly one scenario file")
 		return exitUsage
 	}
-	sc, err := scenario.LoadFile(fs.Arg(0))
+	sc, err := loadScenario(fs.Arg(0))
 	if err != nil {
 		fmt.Fprintf(stderr, "invalid scenario:\n%v\n", err)
 		return exitUsage
 	}
-	fmt.Fprintf(stdout, "ok: %q, %s model, %d step(s), %d stage(s), duration %s\n",
-		sc.Name, sc.Load.Model, len(sc.Steps), len(sc.Load.Stages), sc.Load.TotalDuration())
+	steps := fmt.Sprintf("%d step(s)", len(sc.Steps))
+	if sc.Code != "" {
+		steps = "Go scenario"
+	}
+	fmt.Fprintf(stdout, "ok: %q, %s model, %s, %d stage(s), duration %s\n",
+		sc.Name, sc.Load.Model, steps, len(sc.Load.Stages), sc.Load.TotalDuration())
 
 	// {{var}} references nothing defines (warnings only). The data file's
 	// header gives the CSV columns when it can be read.

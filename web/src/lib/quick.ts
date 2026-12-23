@@ -329,7 +329,8 @@ export function formToQuick(f: ScenarioForm): QuickOutcome {
   q.headers = f.target.headers.map((h) => ({ ...h }));
 
   // ----- steps -----
-  if (f.steps.length !== 1) reasons.push(t('tests:quick.reason.stepCount', { n: f.steps.length }));
+  if (f.code) reasons.push(t('tests:quick.reason.code'));
+  else if (f.steps.length !== 1) reasons.push(t('tests:quick.reason.stepCount', { n: f.steps.length }));
   const s = f.steps[0];
   if (s) {
     if (s.type === 'ws') reasons.push(t('tests:quick.reason.ws'));

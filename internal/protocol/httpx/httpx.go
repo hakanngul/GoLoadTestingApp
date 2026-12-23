@@ -229,35 +229,7 @@ func New(sc *scenario.Scenario, opts Options) (*Executor, error) {
 		e.steps[i] = st
 	}
 
-	maxConns := opts.MaxConnsPerHost
-	switch {
-	case maxConns == 0:
-		maxConns = DefaultMaxConnsPerHost
-	case maxConns < 0:
-		maxConns = 0 // unlimited for http.Transport
-	}
-	idle := maxConns
-	if idle == 0 {
-		idle = DefaultMaxConnsPerHost
-	}
-	tr := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   e.timeout,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxConnsPerHost:       maxConns,
-		MaxIdleConns:          idle,
-		MaxIdleConnsPerHost:   idle,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: time.Second,
-		DisableKeepAlives:     opts.DisableKeepAlives,
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: sc.Target.InsecureSkipVerify, //nolint:gosec // opt-in per scenario
-		},
-	}
+	tr := NewTransport(sc.Target.InsecureSkipVerify, e.timeout, opts)
 	e.client = &http.Client{
 		Transport: tr,
 		// Redirects are followed by do itself (per-VU cookies, allowlist
@@ -842,4 +814,39 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// NewTransport returns the pooled transport used to generate HTTP load.
+// timeout bounds dialing.
+func NewTransport(insecure bool, timeout time.Duration, opts Options) *http.Transport {
+	maxConns := opts.MaxConnsPerHost
+	switch {
+	case maxConns == 0:
+		maxConns = DefaultMaxConnsPerHost
+	case maxConns < 0:
+		maxConns = 0 // unlimited for http.Transport
+	}
+	idle := maxConns
+	if idle == 0 {
+		idle = DefaultMaxConnsPerHost
+	}
+	tr := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   timeout,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxConnsPerHost:       maxConns,
+		MaxIdleConns:          idle,
+		MaxIdleConnsPerHost:   idle,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		DisableKeepAlives:     opts.DisableKeepAlives,
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: insecure, //nolint:gosec // opt-in per scenario
+		},
+	}
+	return tr
 }

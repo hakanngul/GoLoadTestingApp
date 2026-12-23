@@ -97,7 +97,7 @@ export function ScenarioFormView({
     { id: 'sec-auth', label: t('form.navAuth'), meta: authSummary },
     { id: 'sec-load', label: t('form.navLoad'), meta: `${form.load.model} · ${form.load.stages.length}` },
     { id: 'sec-data', label: t('form.navData'), meta: form.data.enabled ? form.data.file || '—' : t('form.navOff') },
-    { id: 'sec-steps', label: t('form.navSteps'), meta: String(form.steps.length) },
+    { id: 'sec-steps', label: t('form.navSteps'), meta: form.code ? 'Go' : String(form.steps.length) },
     { id: 'sec-thresholds', label: t('form.navThresholds'), meta: String(form.thresholds.length) },
     { id: 'sec-regression', label: t('form.navRegression'), meta: String(form.regression.length) },
   ];
@@ -338,20 +338,26 @@ export function ScenarioFormView({
         )}
       </Section>
 
-      <Section
-        id="sec-steps"
-        title={t('form.stepsTitle', { n: form.steps.length })}
-        extra={
-          <button className="btn sm" onClick={() => mutate((f) => void f.steps.push(emptyStep(f.steps.length + 1)))}>
-            <Icon name="plus" size={12} /> {t('form.addStep')}
-          </button>
-        }
-      >
-        {form.steps.length === 0 && <div className="hint">{t('form.stepRequired')}</div>}
-        {form.steps.map((s, i) => (
-          <StepCard key={i} index={i} step={s} count={form.steps.length} mutate={mutate} />
-        ))}
-      </Section>
+      {form.code ? (
+        <Section id="sec-steps" title={t('form.navSteps')}>
+          <div className="hint">{t('form.codeSteps', { name: form.code })}</div>
+        </Section>
+      ) : (
+        <Section
+          id="sec-steps"
+          title={t('form.stepsTitle', { n: form.steps.length })}
+          extra={
+            <button className="btn sm" onClick={() => mutate((f) => void f.steps.push(emptyStep(f.steps.length + 1)))}>
+              <Icon name="plus" size={12} /> {t('form.addStep')}
+            </button>
+          }
+        >
+          {form.steps.length === 0 && <div className="hint">{t('form.stepRequired')}</div>}
+          {form.steps.map((s, i) => (
+            <StepCard key={i} index={i} step={s} count={form.steps.length} mutate={mutate} />
+          ))}
+        </Section>
+      )}
 
       <Section
         id="sec-thresholds"

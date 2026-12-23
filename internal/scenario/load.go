@@ -230,8 +230,14 @@ func (s *Scenario) Validate() error {
 	}
 
 	// steps
-	if len(s.Steps) == 0 {
+	switch {
+	case s.Code == "" && len(s.Steps) == 0:
 		add("steps", "at least one step is required")
+	case s.Code != "" && len(s.Steps) > 0:
+		add("steps", "not allowed together with code")
+	}
+	if s.Code != "" && s.Auth != nil {
+		add("auth", "not allowed together with code; log in from the Go scenario")
 	}
 	seen := make(map[string]int, len(s.Steps))
 	for i := range s.Steps {

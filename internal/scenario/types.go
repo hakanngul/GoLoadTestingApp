@@ -8,12 +8,15 @@ import "time"
 
 // Scenario is one load test definition loaded from a single YAML file.
 type Scenario struct {
-	Name       string      `yaml:"name"`
-	Target     Target      `yaml:"target"`
-	Load       Load        `yaml:"load"`
-	Data       *Data       `yaml:"data,omitempty"`
-	Auth       *Auth       `yaml:"auth,omitempty"`
-	Steps      []Step      `yaml:"steps"`
+	Name   string `yaml:"name"`
+	Target Target `yaml:"target"`
+	Load   Load   `yaml:"load"`
+	Data   *Data  `yaml:"data,omitempty"`
+	Auth   *Auth  `yaml:"auth,omitempty"`
+	Steps  []Step `yaml:"steps"`
+	// Code names a scenario written in Go (package goload) that runs instead
+	// of Steps.
+	Code       string      `yaml:"code,omitempty"`
 	Thresholds []Threshold `yaml:"thresholds,omitempty"`
 	// ProfileVars, when not nil, lists the variables the auth profile
 	// (Auth.Profile) defines, for CheckVars. It is filled by the server,

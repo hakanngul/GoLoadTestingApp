@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/hakanngul/GoLoadTestingApp/internal/codescn"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol/httpx"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol/wsx"
@@ -50,6 +51,13 @@ type Options struct {
 func New(sc *scenario.Scenario, opts Options) (protocol.Executor, func(), error) {
 	if sc == nil {
 		return nil, nil, errors.New("executor: nil scenario")
+	}
+	if sc.Code != "" {
+		c, ok := codescn.Lookup(sc.Code)
+		if !ok {
+			return nil, nil, fmt.Errorf("code scenario %q is not compiled into this binary (master and workers must run the binary that registers it)", sc.Code)
+		}
+		return c.New(sc, opts.HTTP)
 	}
 	if sc.Auth != nil {
 		return newAuth(sc, opts)

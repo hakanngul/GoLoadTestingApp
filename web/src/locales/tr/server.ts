@@ -283,6 +283,11 @@ export const serverTr: Record<string, string> = {
   '{path}: at least one stage is required': '{path}: en az bir aşama (stage) gerekli',
   '{path}: at least one stage must have target > 0': '{path}: en az bir aşamanın target değeri 0’dan büyük olmalı',
   '{path}: must be one of sequential, random, unique; got {v}': '{path}: sequential, random, unique değerlerinden biri olmalı, verilen: {v}',
+  '{path}: not allowed together with code': '{path}: code ile birlikte kullanılamaz',
+  '{path}: not allowed together with code; log in from the Go scenario': '{path}: code ile birlikte kullanılamaz; login işlemini Go senaryosunda yapın',
+  'The trial did not finish within {d}.': 'Deneme {d} içinde bitmedi.',
+  'code scenario {name} is not compiled into this binary (master and workers must run the binary that registers it)':
+    '{name} Go senaryosu bu binary’de yok (master ve worker’lar senaryoyu kaydeden binary’yi çalıştırmalı)',
   '{path}: at least one step is required': '{path}: en az bir adım gerekli',
   '{path}: duplicate step name {name} (also used by steps[{n}]); names must be unique':
     '{path}: {name} adım adı yinelenmiş (steps[{n}] de kullanıyor); adlar benzersiz olmalı',

@@ -1,6 +1,6 @@
 //go:build !unix
 
-package main
+package cli
 
 // cpuMeter is a no-op where getrusage is unavailable.
 type cpuMeter struct{}
