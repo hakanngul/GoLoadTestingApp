@@ -179,6 +179,7 @@ const tests: Messages<typeof en> = {
     noDataFile: 'Veri dosyası yok. CSV satırlarını adımlara değişken olarak vermek için açın.',
     stepsTitle: 'Adımlar ({{n}})',
     addStep: 'Adım ekle',
+    codeSteps: 'Adımlar Go ile yazılmış: "{{name}}" senaryosu. Adımları kodda düzenleyin; yük ve eşikler buradan değiştirilebilir.',
     stepRequired: 'En az bir adım gerekli.',
     thresholds: 'Eşikler',
     addThreshold: 'Eşik ekle',
@@ -331,6 +332,7 @@ const tests: Messages<typeof en> = {
     reLoginAfter: 'Yeniden giriş süresi',
     addedToEvery: 'Her isteğe eklenir',
     reason: {
+      code: 'Adımlar Go ile yazılmış (burada yalnızca yük ve eşikler düzenlenir)',
       stepCount: '{{n}} adım var (Hızlı mod tam olarak bir isteği düzenler)',
       ws: 'WebSocket adımı kullanıyor',
       method: '{{method}} metodunu kullanıyor',

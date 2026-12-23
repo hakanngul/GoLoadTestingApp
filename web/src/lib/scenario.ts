@@ -231,6 +231,8 @@ export interface ScenarioForm {
   data: { enabled: boolean; file: string; mode: DataMode };
   auth: FormAuth;
   steps: FormStep[];
+  /** Name of a Go scenario (package goload) that runs instead of steps. */
+  code?: string;
   thresholds: FormThreshold[];
   regression: FormRegression[];
 }
@@ -382,6 +384,7 @@ export function yamlToForm(text: string): ParseOutcome {
     },
     auth: parseAuth(doc.auth),
     steps: arr(doc.steps).map((s, i) => parseStep(s, `step ${i + 1}`)),
+    ...(str(doc.code) ? { code: str(doc.code) } : {}),
     thresholds: arr(doc.thresholds).map((t) => {
       const o = isObj(t) ? t : {};
       return { metric: str(o.metric), op: str(o.op) || 'lt', value: str(o.value) };
@@ -498,7 +501,8 @@ export function formToObject(f: ScenarioForm): Obj {
   const auth = authToObject(f.auth);
   if (auth) out.auth = auth;
 
-  out.steps = f.steps.map((s) => (s.type === 'ws' ? wsStepToObject(s) : httpStepToObject(s)));
+  if (f.code) out.code = f.code;
+  else out.steps = f.steps.map((s) => (s.type === 'ws' ? wsStepToObject(s) : httpStepToObject(s)));
 
   if (f.thresholds.length) {
     out.thresholds = f.thresholds.map((t) => ({ metric: t.metric, op: t.op, value: num(t.value) }));

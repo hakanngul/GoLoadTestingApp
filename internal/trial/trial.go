@@ -121,6 +121,10 @@ func Run(ctx context.Context, sc *scenario.Scenario, opts Options) model.TryResu
 		}
 	}
 
+	if sc.Code != "" {
+		return runCode(ctx, sc, opts, res, started, pre)
+	}
+
 	var (
 		mu      sync.Mutex
 		pending []*httpx.Trace

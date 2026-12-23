@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -98,6 +98,10 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		log.Warn("mark interrupted runs", "error", err)
 	} else if n > 0 {
 		log.Info("marked interrupted runs", "count", n)
+	}
+	if err := syncCodeTests(ctx, st, log); err != nil {
+		fmt.Fprintf(stderr, "serve: code scenarios: %v\n", err)
+		return exitRun
 	}
 	// Secrets (webhook URLs) are encrypted at rest when GOLOAD_SECRET_KEY is
 	// set; values stored earlier as plain text are encrypted once now.

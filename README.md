@@ -19,6 +19,38 @@ Her şey tek bir Go binary'sidir (`goloadtest`). Aynı binary üç rolde çalı�
            └──────── HTTP / WebSocket yükü ────────┴──► hedef sistem
 ```
 
+## Go ile senaryo yazmak (framework)
+
+YAML yerine sanal kullanıcı davranışını Go ile yazabilirsiniz (`goload` paketi, Locust / Gatling tarzı). Aynı binary CLI, arayüz ve worker olarak çalışır.
+
+```go
+goload.Scenario("checkout", func(u *goload.User) error {
+	u.Get("/products")
+	u.ThinkBetween(200*time.Millisecond, time.Second)
+	u.Post("/orders", map[string]int{"product_id": 1}, goload.Expect(201))
+	return nil
+}, goload.BaseURL("http://localhost:9000"),
+	goload.Users(goload.Stage(5*time.Second, 10), goload.Stage(15*time.Second, 10)),
+	goload.Threshold("latency.p95", "lt", 200))
+goload.Main()
+```
+
+Örneği denemek için (önce `make ui`):
+
+```bash
+go run ./examples/go/demotarget              # ayrı terminalde
+go run ./examples/go/checkout run checkout   # headless, CI için çıkış kodu
+```
+
+Arayüz için aynı binary `serve` ile başlatılır (ortam değişkenleri `make serve` ile aynıdır); her senaryo Tests sayfasında görünür. Yük profili ve eşikler arayüzden değiştirilebilir, adımlar koddadır. Worker'lar da aynı binary'yi `worker` komutuyla çalıştırmalıdır.
+
+Bilinen sınırlar:
+
+- Paket henüz başka bir projeden `go get` ile kullanılamaz: derlenmiş arayüz (`web/dist`) repoda yok.
+- Go senaryolarında WebSocket, auth profili, kullanıcı başına bir kez çalışan başlangıç adımı ve ağırlıklı görevler henüz yok.
+- Kapalı modelde sabit `Think` süresi istekleri dalgalar halinde gönderebilir; `ThinkBetween` kullanın.
+- 100'den fazla farklı adım adı `(other)` altında toplanır; id içeren path'lerde `goload.Name` verin.
+
 ## İçindekiler
 
 1. Hızlı başlangıç: tek makine

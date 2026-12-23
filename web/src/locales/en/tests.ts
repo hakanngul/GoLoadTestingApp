@@ -177,6 +177,7 @@ const tests = {
     noDataFile: 'No data file. Enable to feed CSV rows into steps as variables.',
     stepsTitle: 'Steps ({{n}})',
     addStep: 'Add step',
+    codeSteps: 'Steps are written in Go: scenario "{{name}}". Edit them in the code; load and thresholds can be changed here.',
     stepRequired: 'At least one step is required.',
     thresholds: 'Thresholds',
     addThreshold: 'Add threshold',
@@ -330,6 +331,7 @@ const tests = {
     addedToEvery: 'Added to every request',
     // Why a scenario does not fit Quick mode (tooltip on the disabled switch).
     reason: {
+      code: 'The steps are written in Go (only load and thresholds are edited here)',
       stepCount: 'Has {{n}} steps (Quick mode edits exactly one request)',
       ws: 'Uses a WebSocket step',
       method: 'Uses method {{method}}',

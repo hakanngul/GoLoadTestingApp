@@ -486,7 +486,7 @@ export function TestEditorPage() {
                     <span className="muted">
                       {' · '}
                       {validation.model ?? '—'} · {fmtSeconds(validation.duration_s)} ·{' '}
-                      {t('editor.steps', { count: validation.steps ?? 0 })}
+                      {form?.code ? 'Go' : t('editor.steps', { count: validation.steps ?? 0 })}
                     </span>
                   </span>
                 </div>
