@@ -44,7 +44,13 @@ type WindowSpec struct {
 	From, To float64 // custom only, seconds since start
 }
 
-// Steady is the default window request.
+// Default is the default window request: the whole run. It matches the
+// stored run summary, thresholds and regression rules, which are all
+// evaluated over the whole run.
+var Default = WindowSpec{Kind: model.WindowFull}
+
+// Steady is the explicit steady-state window request (ramp-up and
+// ramp-down excluded).
 var Steady = WindowSpec{Kind: model.WindowSteady}
 
 // ResolveWindow turns a window request into concrete bounds for a run of

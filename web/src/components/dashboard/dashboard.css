@@ -1,0 +1,319 @@
+/* ==========================================================================
+   Dashboard tokens (src/pages/DashboardPage.tsx).
+
+   Dark theme: the dashboard design's colours, scoped to the dashboard page
+   (.dash) so the rest of the app keeps its theme. The accent is the design
+   yellow #FFDF00 with the default (yellow) palette and the instance palette's
+   brand colour otherwise. Light theme: the app's own tokens.
+
+   Widgets use the usual variables (--surface, --border, --text, --good ...)
+   and the --dash-* chart colours below; charts read them with
+   useDashPalette() (DashCommon.tsx), so the values live on :root.
+   ========================================================================== */
+:root {
+  --dash-blue: #2f6fdb;
+  --dash-purple: #7f63c7;
+  --dash-orange: #d9730d;
+  --dash-gray: #6d7686;
+  --dash-red: #dc3838;
+  --dash-green: #17794f;
+  --dash-amber: #b7791f;
+  --dash-accent: var(--color-brand-line);
+  --dash-grid: var(--grid);
+}
+:root[data-theme='dark'] {
+  --dash-blue: #4f8dff;
+  --dash-purple: #8b5cf6;
+  --dash-orange: #f97316;
+  --dash-gray: #8992a3;
+  --dash-red: #ef4444;
+  --dash-green: #10b981;
+  --dash-amber: #f59e0b;
+  --dash-accent: var(--color-brand);
+  --dash-grid: #232731;
+}
+:root[data-theme='dark'][data-palette='yellow'],
+:root[data-theme='dark']:not([data-palette]) {
+  --dash-accent: #ffdf00;
+}
+
+/* The design surfaces, dark theme only. */
+:root[data-theme='dark'] .dash {
+  --bg: #0b0d11;
+  --surface: #181b22;
+  --surface-2: #20242d;
+  --surface-3: #262b35;
+  --border: #2c303a;
+  --border-strong: #3a3f4b;
+  --text: #f3f4f6;
+  --text-2: #8992a3;
+  --text-3: #6b7383;
+  --good: #10b981;
+  --good-soft: rgba(16, 185, 129, 0.14);
+  --bad: #ef4444;
+  --bad-solid: #ef4444;
+  --bad-soft: rgba(239, 68, 68, 0.14);
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+}
+:root[data-theme='dark'][data-palette='yellow'] .dash,
+:root[data-theme='dark']:not([data-palette]) .dash {
+  --accent: #ffdf00;
+  --accent-fg: #ffdf00;
+  --accent-line: #ffdf00;
+  --accent-soft: rgba(255, 223, 0, 0.12);
+}
+:root[data-theme='dark'] .main:has(> .dash) {
+  background: #0b0d11;
+}
+
+.dash {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Card shell shared by every widget (DashCard). */
+.dash-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.dash-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.dash-card-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.dash-card-icon {
+  display: inline-flex;
+  color: var(--dash-accent);
+}
+.dash-card-sub {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.dash-card-extra {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.dash-card-body {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 14px;
+}
+.dash-card-body.flush {
+  padding: 0;
+}
+.dash-link {
+  color: var(--text-2);
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.dash-link:hover {
+  color: var(--text);
+}
+.dash-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 96px;
+  padding: 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+}
+.dash-empty strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.dash-na {
+  color: var(--text-3);
+}
+.dash-skel {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2));
+  background-size: 200% 100%;
+  animation: dash-skel 1.2s ease-in-out infinite;
+}
+@keyframes dash-skel {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-skel {
+    animation: none;
+  }
+}
+.dash-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.dash-status.good {
+  background: var(--good-soft);
+  color: var(--good);
+}
+.dash-status.bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.dash-status.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.dash-status.info {
+  background: color-mix(in srgb, var(--dash-blue) 16%, transparent);
+  color: var(--dash-blue);
+}
+.dash-method {
+  display: inline-block;
+  min-width: 46px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  font-family: var(--mono);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.dash-method.get {
+  background: color-mix(in srgb, var(--dash-green) 18%, transparent);
+  color: var(--dash-green);
+}
+.dash-method.post {
+  background: color-mix(in srgb, var(--dash-blue) 18%, transparent);
+  color: var(--dash-blue);
+}
+.dash-method.put,
+.dash-method.patch {
+  background: color-mix(in srgb, var(--dash-orange) 18%, transparent);
+  color: var(--dash-orange);
+}
+.dash-method.delete {
+  background: color-mix(in srgb, var(--dash-red) 18%, transparent);
+  color: var(--dash-red);
+}
+.dash-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.dash-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--dash-accent);
+}
+.dash-bar > i.good {
+  background: var(--good);
+}
+.dash-bar > i.warn {
+  background: var(--warn);
+}
+.dash-bar > i.bad {
+  background: var(--bad);
+}
+.dash-bar > i.info {
+  background: var(--dash-blue);
+}
+.dash-bar > i.purple {
+  background: var(--dash-purple);
+}
+.dash-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.dash-table th {
+  padding: 8px 12px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.dash-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  white-space: nowrap;
+}
+.dash-table tr:last-child td {
+  border-bottom: 0;
+}
+.dash-table .num {
+  text-align: right;
+}
+.dash-table tbody tr.clickable {
+  cursor: pointer;
+}
+.dash-table tbody tr.clickable:hover td {
+  background: var(--surface-2);
+}
+.dash-scroll {
+  overflow-x: auto;
+}
+
+.dash-bar > i.accent {
+  background: var(--dash-accent);
+}
+.dash-card-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dash-card-head:has(.dash-card-titles) {
+  align-items: flex-start;
+  padding-top: 12px;
+}
+.dash-card-head:has(.dash-card-titles) .dash-card-icon {
+  margin-top: 2px;
+}
+.dash-env {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--dash-blue) 16%, transparent);
+  color: var(--dash-blue);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}

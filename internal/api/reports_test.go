@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func seedRun(t *testing.T, st store.Store, testID string, scale float64, startOf
 		blob, _ := snap.MarshalBinary()
 		s := metrics.Summarize(snap)
 		p := model.MetricPoint{T: end, Elapsed: float64(k), TargetRate: 10, Requests: s.Requests, RPS: s.RPS,
-			P50Ms: float64(s.P50) / 1e6, P95Ms: float64(s.P95) / 1e6, P99Ms: float64(s.P99) / 1e6, Workers: 1}
+			P50Ms: float64(s.P50) / 1e6, P90Ms: float64(s.P90) / 1e6, P95Ms: float64(s.P95) / 1e6, P99Ms: float64(s.P99) / 1e6, Workers: 1}
 		if err := st.AppendMetric(ctx, run.ID, p, blob); err != nil {
 			t.Fatal(err)
 		}
@@ -193,9 +194,16 @@ func TestRunReportAPI(t *testing.T) {
 	run := seedRun(t, st, tt.ID, 2, time.Hour)
 	path := "/api/runs/" + run.ID + "/report"
 
+	// No window parameter: the whole run.
 	rec := e.do(t, "GET", path, nil)
 	wantStatus(t, rec, 200)
 	rep := decode[model.RunReport](t, rec)
+	if rep.Window.Kind != model.WindowFull || rep.Summary.Requests != 100 {
+		t.Fatalf("default report = %+v, want the whole run", rep)
+	}
+	rec = e.do(t, "GET", path+"?window=steady", nil)
+	wantStatus(t, rec, 200)
+	rep = decode[model.RunReport](t, rec)
 	if rep.Window != (model.Window{Kind: model.WindowSteady, From: 5, To: 15}) || rep.Summary.Requests != 50 ||
 		rep.Summary.RPS != 5 || rep.Summary.MaxMs > 101 || rep.Baseline != nil || rep.Run.ID != run.ID {
 		t.Fatalf("steady report = %+v", rep)
@@ -217,7 +225,7 @@ func TestRunReportAPI(t *testing.T) {
 
 	// Baseline comparison once the test has one.
 	wantStatus(t, e.json(t, "PUT", "/api/tests/"+tt.ID+"/baseline", map[string]string{"run_id": base.ID}), 200)
-	rep = decode[model.RunReport](t, e.do(t, "GET", path+"?tolerance=0.5", nil))
+	rep = decode[model.RunReport](t, e.do(t, "GET", path+"?window=steady&tolerance=0.5", nil))
 	if rep.Baseline == nil || rep.Baseline.ReferenceRunID != base.ID || rep.Baseline.Tolerance != 0.5 || !rep.Baseline.Regression {
 		t.Fatalf("baseline = %+v", rep.Baseline)
 	}
@@ -306,14 +314,24 @@ func TestExportAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(rows[0], ","); got != "t,elapsed,target,active,requests,errors,dropped,rps,error_rate,mean_ms,p50_ms,p95_ms,p99_ms,max_ms,cpu,workers" {
+	if got := strings.Join(rows[0], ","); got != "t,elapsed,target,active,requests,errors,dropped,rps,error_rate,mean_ms,p50_ms,p90_ms,p95_ms,p99_ms,max_ms,cpu,workers" {
 		t.Fatalf("header = %q", got)
 	}
 	if len(rows) != 21 {
 		t.Fatalf("rows = %d, want 1 header + 20 points", len(rows))
 	}
-	if rows[1][1] != "1" || rows[1][4] != "5" || rows[20][1] != "20" || rows[1][15] != "1" || rows[1][0] != "2026-04-05T06:07:09Z" {
+	if rows[1][1] != "1" || rows[1][4] != "5" || rows[20][1] != "20" || rows[1][16] != "1" || rows[1][0] != "2026-04-05T06:07:09Z" {
 		t.Fatalf("first/last rows = %v / %v", rows[1], rows[20])
+	}
+	// Second 10 mixes 10..50 ms latencies: p90 sits between p50 and p95.
+	pct := make([]float64, 3)
+	for j := range pct {
+		if pct[j], err = strconv.ParseFloat(rows[10][10+j], 64); err != nil {
+			t.Fatalf("row 10 col %d: %v", 10+j, err)
+		}
+	}
+	if !(pct[0] > 0 && pct[0] < pct[1] && pct[1] <= pct[2]) {
+		t.Fatalf("row 10 p50/p90/p95 = %v, want 0 < p50 < p90 <= p95", pct)
 	}
 	wantAPIError(t, e.do(t, "GET", "/api/runs/nope/export.csv", nil), 404, "not found")
 
@@ -368,12 +386,16 @@ func TestTrendAPI(t *testing.T) {
 	if _, err := st.SetBaseline(context.Background(), tt.ID, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	rec := e.do(t, "GET", "/api/tests/"+tt.ID+"/trend", nil)
+	rec := e.do(t, "GET", "/api/tests/"+tt.ID+"/trend?window=steady", nil)
 	wantStatus(t, rec, 200)
 	pts := decode[[]model.TrendPoint](t, rec)
 	if len(pts) != 2 || pts[0].RunID != a.ID || pts[1].RunID != b.ID || !pts[0].IsBaseline || pts[1].IsBaseline ||
 		pts[0].Summary.Requests != 50 || pts[0].Summary.ByStep != nil || pts[0].Label != "<b>v1</b>" {
 		t.Fatalf("trend = %+v", pts)
+	}
+	pts = decode[[]model.TrendPoint](t, e.do(t, "GET", "/api/tests/"+tt.ID+"/trend", nil))
+	if len(pts) != 2 || pts[0].Summary.Requests != 100 || pts[1].Summary.Requests != 100 {
+		t.Fatalf("default trend is not the whole run: %+v", pts)
 	}
 	pts = decode[[]model.TrendPoint](t, e.do(t, "GET", "/api/tests/"+tt.ID+"/trend?limit=1&window=full", nil))
 	if len(pts) != 1 || pts[0].RunID != b.ID || pts[0].Summary.Requests != 100 {
@@ -418,6 +440,14 @@ func TestBaselineAPI(t *testing.T) {
 	wantAPIError(t, e.json(t, "PUT", path, map[string]string{"run_id": foreign.ID}), 400, "another test")
 	wantAPIError(t, e.json(t, "PUT", path, map[string]string{"run_id": "00000000-0000-4000-8000-000000000000"}), 404, "run not found")
 	wantAPIError(t, e.json(t, "PUT", path, map[string]string{"run_id": active.ID}), 409, "finished")
+	for _, st2 := range []model.RunStatus{model.RunFailed, model.RunStopped, model.RunError} {
+		bad := seedRun(t, st, tt.ID, 1, 0)
+		bad.Status = st2
+		if err := st.UpdateRun(context.Background(), bad); err != nil {
+			t.Fatal(err)
+		}
+		wantAPIError(t, e.json(t, "PUT", path, map[string]string{"run_id": bad.ID}), 409, "passed run")
+	}
 	wantAPIError(t, e.json(t, "PUT", "/api/tests/missing/baseline", map[string]string{"run_id": run.ID}), 404, "not found")
 	wantAPIError(t, e.json(t, "PUT", path, `{"run":1}`), 400, "unknown field")
 	wantAPIError(t, e.json(t, "PUT", path, nil), 400, "empty")

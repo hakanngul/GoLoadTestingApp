@@ -11,17 +11,22 @@ import (
 
 // API token queries (the column list matches scanPgToken).
 const (
-	pgListTokensSQL = `SELECT id::text, name, scope, prefix, created_at, last_used_at, expires_at
-	FROM api_tokens ORDER BY created_at DESC, id DESC`
+	// t = api_tokens, u = users (LEFT JOIN on the owner).
+	pgListTokensSQL = `SELECT t.id::text, t.name, t.scope, t.prefix, t.created_at, t.last_used_at, t.expires_at,
+	t.owner_id::text, u.email, u.role
+	FROM api_tokens t LEFT JOIN users u ON u.id = t.owner_id
+	ORDER BY t.created_at DESC, t.id DESC`
 
-	pgGetTokenSQL = `SELECT id::text, name, scope, prefix, created_at, last_used_at, expires_at
-	FROM api_tokens WHERE id = $1`
+	pgGetTokenSQL = `SELECT t.id::text, t.name, t.scope, t.prefix, t.created_at, t.last_used_at, t.expires_at,
+	t.owner_id::text, u.email, u.role
+	FROM api_tokens t LEFT JOIN users u ON u.id = t.owner_id WHERE t.id = $1`
 
-	pgTokenByHashSQL = `SELECT id::text, name, scope, prefix, created_at, last_used_at, expires_at
-	FROM api_tokens WHERE hash = $1`
+	pgTokenByHashSQL = `SELECT t.id::text, t.name, t.scope, t.prefix, t.created_at, t.last_used_at, t.expires_at,
+	t.owner_id::text, u.email, u.role
+	FROM api_tokens t LEFT JOIN users u ON u.id = t.owner_id WHERE t.hash = $1`
 
-	pgCreateTokenSQL = `INSERT INTO api_tokens (id, name, scope, prefix, hash, created_at, expires_at)
-	VALUES ($1, $2, $3, $4, $5, $6, $7)`
+	pgCreateTokenSQL = `INSERT INTO api_tokens (id, name, scope, prefix, hash, created_at, expires_at, owner_id)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
 
 	pgDeleteTokenSQL = `DELETE FROM api_tokens WHERE id = $1`
 
@@ -30,14 +35,17 @@ const (
 
 func scanPgToken(row pgx.Row) (model.APIToken, error) {
 	var (
-		t                 model.APIToken
-		scope             string
-		lastUsed, expires *time.Time
+		t                  model.APIToken
+		scope              string
+		lastUsed, expires  *time.Time
+		owner, email, role *string
 	)
-	if err := row.Scan(&t.ID, &t.Name, &scope, &t.Prefix, &t.CreatedAt, &lastUsed, &expires); err != nil {
+	if err := row.Scan(&t.ID, &t.Name, &scope, &t.Prefix, &t.CreatedAt, &lastUsed, &expires,
+		&owner, &email, &role); err != nil {
 		return model.APIToken{}, mapErr(err)
 	}
 	t.Scope = model.TokenScope(scope)
+	t.OwnerID, t.OwnerEmail, t.OwnerRole = deref(owner), deref(email), model.UserRole(deref(role))
 	t.CreatedAt = normTime(t.CreatedAt)
 	t.LastUsedAt = pgOptTime(lastUsed)
 	t.ExpiresAt = pgOptTime(expires)
@@ -71,7 +79,7 @@ func (p *Postgres) CreateToken(ctx context.Context, t model.APIToken, hash strin
 	var out model.APIToken
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, pgCreateTokenSQL, id, t.Name, string(t.Scope), t.Prefix, hash,
-			normTime(t.CreatedAt), pgOptTime(t.ExpiresAt)); err != nil {
+			normTime(t.CreatedAt), pgOptTime(t.ExpiresAt), optString(t.OwnerID)); err != nil {
 			return mapErr(err)
 		}
 		var err error

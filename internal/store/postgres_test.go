@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
+	"github.com/hakanngul/GoLoadTestingApp/internal/secret"
 )
 
 // testDSNEnv names the environment variable holding a PostgreSQL DSN for
@@ -100,7 +102,7 @@ func TestPostgresMigrations(t *testing.T) {
 	if !strings.HasPrefix(schema, "goload_test_") {
 		t.Fatalf("current_schema = %q; search_path not applied", schema)
 	}
-	migs, err := loadMigrations()
+	migs, err := loadPostgresMigrations()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,5 +179,59 @@ func TestPostgresConcurrentFreshMigrate(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Fatal(err)
+	}
+}
+
+// TestPostgresEncryptsNotificationURLs mirrors the SQLite secrets test: URLs
+// are encrypted once a key is set, plain rows stay readable and are
+// encrypted by EncryptSecrets, and a missing or wrong key is reported.
+func TestPostgresEncryptsNotificationURLs(t *testing.T) {
+	dsn := postgresDSN(t)
+	s := newPostgresTestStore(t, dsn)
+	ctx := context.Background()
+	mk := func(url string) model.NotificationChannel {
+		return model.NotificationChannel{Name: "n-" + newID(), Kind: model.NotifySlack, URL: url, Events: []string{model.EventRunFinished}, Enabled: true}
+	}
+	raw := func() []string {
+		rows, err := s.pool.Query(ctx, `SELECT url FROM notification_channels ORDER BY created_at, id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const hook1, hook2 = "https://hooks.slack.com/services/T0/B0/plain-one", "https://hooks.slack.com/services/T0/B0/sealed-two"
+
+	if _, err := s.CreateNotificationChannel(ctx, mk(hook1)); err != nil {
+		t.Fatal(err)
+	}
+	s.SetSecretBox(testBox(t, 1))
+	got, err := s.CreateNotificationChannel(ctx, mk(hook2))
+	if err != nil || got.URL != hook2 {
+		t.Fatalf("Create returned %q, %v", got.URL, err)
+	}
+	if r := raw(); r[0] != hook1 || !secret.IsEncrypted(r[1]) || strings.Contains(r[1], "sealed-two") {
+		t.Fatalf("raw = %v", r)
+	}
+	if n, err := s.EncryptSecrets(ctx); err != nil || n != 1 {
+		t.Fatalf("EncryptSecrets = %d, %v; want 1", n, err)
+	}
+	if n, _ := s.EncryptSecrets(ctx); n != 0 {
+		t.Fatalf("second EncryptSecrets = %d", n)
+	}
+	list, err := s.ListNotificationChannels(ctx)
+	if err != nil || len(list) != 2 || list[0].URL != hook1 || list[1].URL != hook2 {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	s.SetSecretBox(nil)
+	if _, err := s.ListNotificationChannels(ctx); !errors.Is(err, secret.ErrNoKey) {
+		t.Fatalf("list without key: %v", err)
+	}
+	s.SetSecretBox(testBox(t, 2))
+	if _, err := s.ListNotificationChannels(ctx); !errors.Is(err, secret.ErrWrongKey) {
+		t.Fatalf("list with a wrong key: %v", err)
 	}
 }

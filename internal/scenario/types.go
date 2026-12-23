@@ -15,6 +15,11 @@ type Scenario struct {
 	Auth       *Auth       `yaml:"auth,omitempty"`
 	Steps      []Step      `yaml:"steps"`
 	Thresholds []Threshold `yaml:"thresholds,omitempty"`
+	// ProfileVars, when not nil, lists the variables the auth profile
+	// (Auth.Profile) defines, for CheckVars. It is filled by the server,
+	// never read from YAML; nil means unknown (no variable is reported as
+	// undefined then).
+	ProfileVars []string `yaml:"-"`
 	// Regression compares the finished run with the test's baseline run
 	// (see RegressionRule). Evaluated by the server at run end; the plain
 	// CLI "run" has no baseline and skips it.
@@ -130,7 +135,7 @@ type Step struct {
 	Path      string            `yaml:"path"`
 	Headers   map[string]string `yaml:"headers,omitempty"`
 	Body      string            `yaml:"body,omitempty"`
-	ThinkTime Duration          `yaml:"think_time,omitempty"` // sleep after the step
+	ThinkTime Think             `yaml:"think_time,omitempty"` // pause after the step: "3s" or a random range "1s-5s"
 	Extract   []Extract         `yaml:"extract,omitempty"`
 	Assert    []Assert          `yaml:"assert,omitempty"` // http only
 	// FollowRedirects overrides Target.FollowRedirects for this step
@@ -265,6 +270,11 @@ const (
 	AuthBearer AuthType = "bearer"
 	// AuthBasic sends HTTP Basic credentials (may be {{var}}s).
 	AuthBasic AuthType = "basic"
+	// AuthProfileType uses a centrally managed auth profile (Auth.Profile;
+	// docs/auth-profiles.md): the server logs in once and shares the
+	// result with every test, suite and worker using the profile. It is
+	// set by ApplyDefaults when only profile is given.
+	AuthProfileType AuthType = "profile"
 )
 
 // AuthScope controls how login results are shared (AuthLogin only).
@@ -298,6 +308,7 @@ const (
 //
 //	auth: {type: bearer, token: "{{api_key}}"}
 //	auth: {type: basic, username: "{{user}}", password: "{{pass}}"}
+//	auth: {profile: shop-stage}   # login managed in Settings (auth profiles)
 //
 // Semantics:
 //   - The header is added to every HTTP step and WebSocket handshake; a
@@ -307,14 +318,28 @@ const (
 //   - Login requests are reported as step "auth:login" (so failures and
 //     latency are visible) and count in run totals; with caching they are
 //     a small fraction of traffic.
-//   - A failed login fails the iteration (reported as auth:login) and is
-//     retried on the next iteration for the same credentials.
+//   - A failed login fails the iteration (reported as auth:login). The
+//     next login for the same credentials waits 1s, then 2s, 4s ... (at
+//     most 30s) after each further failure; iterations needing it wait
+//     meanwhile instead of hammering the login endpoint. A success resets
+//     the wait.
 //   - When a step answers 401, the cached login for those credentials is
 //     dropped and the next iteration logs in again.
 //   - Caches are per load generator (each distributed worker logs in on
 //     its own).
+//
+// Profile (type profile): the login request, accounts and secrets live in
+// a server-side auth profile. The server logs in before the run starts and
+// caches the result across runs; workers receive it from the master and
+// never log in. The extracted variables and the profile's secret variables
+// are available as {{var}} in every step, and the login's cookies are
+// replayed into every virtual user. A 401 makes the server log in once
+// more for everybody. No header is injected unless value is set (then
+// header, default Authorization, gets that value in every step). Profiles
+// need the server: the plain CLI run rejects them.
 type Auth struct {
 	Type    AuthType  `yaml:"type"`
+	Profile string    `yaml:"profile,omitempty"` // profile only: auth profile name
 	Scope   AuthScope `yaml:"scope,omitempty"`   // login only; default per_user
 	Refresh Duration  `yaml:"refresh,omitempty"` // login only; 0 = never
 	Login   *Step     `yaml:"login,omitempty"`   // login only; HTTP step

@@ -9,82 +9,70 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
+	"github.com/hakanngul/GoLoadTestingApp/internal/appconfig"
 	"github.com/hakanngul/GoLoadTestingApp/internal/store"
 )
 
-// minRetention is the shortest accepted -retention / -older-than: a
-// typo such as "90m" for "90d" must not wipe the run history.
-const minRetention = time.Hour
-
-// retentionInterval is how often serve prunes when -retention is set.
+// retentionInterval is how often serve prunes while a retention is set.
 const retentionInterval = time.Hour
 
-// parseRetention parses a retention age: a Go duration ("720h", "90m")
-// optionally led by whole days ("90d", "1d12h"). "" and "0" mean 0
-// (keep forever). Anything else must be at least minRetention.
-func parseRetention(v string) (time.Duration, error) {
-	v = strings.TrimSpace(v)
-	if v == "" || v == "0" {
-		return 0, nil
-	}
-	var d time.Duration
-	rest := v
-	if i := strings.IndexByte(v, 'd'); i >= 0 {
-		days, err := strconv.ParseUint(v[:i], 10, 32)
-		if err != nil {
-			return 0, fmt.Errorf("invalid duration %q: want e.g. 90d, 36h or 1d12h", v)
-		}
-		d = time.Duration(days) * 24 * time.Hour
-		rest = v[i+1:]
-	}
-	if rest != "" {
-		x, err := time.ParseDuration(rest)
-		if err != nil || x < 0 {
-			return 0, fmt.Errorf("invalid duration %q: want e.g. 90d, 36h or 1d12h", v)
-		}
-		d += x
-	}
-	if d < minRetention {
-		return 0, fmt.Errorf("duration %q is below the 1h minimum", v)
-	}
-	return d, nil
-}
+// parseRetention parses a retention age; see appconfig.ParseRetention.
+func parseRetention(v string) (time.Duration, error) { return appconfig.ParseRetention(v) }
 
 // fmtRetention renders d as days when it is a whole number of days.
 func fmtRetention(d time.Duration) string {
-	if d > 0 && d%(24*time.Hour) == 0 {
-		return fmt.Sprintf("%dd", d/(24*time.Hour))
+	if d > 0 {
+		return appconfig.FormatRetention(d)
 	}
 	return d.String()
 }
 
-// startRetention prunes runs older than keep now and then every
-// retentionInterval until ctx is done. The returned function waits for
-// the background goroutine to exit (cancel ctx first).
-func startRetention(ctx context.Context, st store.Store, keep time.Duration, log *slog.Logger) (wait func(), err error) {
+// startRetention prunes runs older than the live retention at start, then
+// every retentionInterval and right after the retention changes (Settings
+// > General), until ctx is done. While the retention is 0 (keep forever)
+// it does nothing. The returned function waits for the background
+// goroutine to exit (cancel ctx first).
+func startRetention(ctx context.Context, st store.Store, live *appconfig.Live, log *slog.Logger) (wait func(), err error) {
 	p, ok := st.(store.Pruner)
 	if !ok {
-		return nil, fmt.Errorf("store %T does not support retention", st)
+		if live.Retention() > 0 {
+			return nil, fmt.Errorf("store %T does not support retention", st)
+		}
+		return func() {}, nil
 	}
-	log.Info("retention enabled: finished runs are deleted once older than this (pinned runs, baselines and each test's latest run are kept)",
-		"retention", fmtRetention(keep), "check_every", retentionInterval)
+	if keep := live.Retention(); keep > 0 {
+		log.Info("retention enabled: finished runs are deleted once older than this (pinned runs, baselines and each test's latest run are kept)",
+			"retention", fmtRetention(keep), "check_every", retentionInterval)
+	}
+	// A change made before the loop starts (stored settings applied at
+	// startup) is already in force; do not report it as a change.
+	select {
+	case <-live.RetentionChanged():
+	default:
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		t := time.NewTicker(retentionInterval)
 		defer t.Stop()
 		for {
-			pruneOnce(ctx, p, keep, log)
+			if keep := live.Retention(); keep > 0 {
+				pruneOnce(ctx, p, keep, log)
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
+			case <-live.RetentionChanged():
+				if keep := live.Retention(); keep > 0 {
+					log.Info("retention changed", "retention", fmtRetention(keep))
+				} else {
+					log.Info("retention disabled: runs are kept forever")
+				}
 			}
 		}
 	}()
@@ -115,7 +103,7 @@ func cmdPrune(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("prune", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	db := flags.String("db", envOr("GOLOAD_DB", defaultDB),
-		`store: "sqlite:<path>" (or a path ending in .db) or "postgres://..." DSN`)
+		`store: "sqlite:<path>" (or a path ending in .db)`)
 	olderThan := flags.String("older-than", "", `delete finished runs older than this, e.g. 30d, 720h or 1d12h (required, min 1h)`)
 	dryRun := flags.Bool("dry-run", false, "only list the runs that would be deleted")
 	flags.Usage = func() {

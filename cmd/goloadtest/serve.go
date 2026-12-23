@@ -22,7 +22,10 @@ import (
 
 	"github.com/hakanngul/GoLoadTestingApp/internal/allowlist"
 	"github.com/hakanngul/GoLoadTestingApp/internal/api"
+	"github.com/hakanngul/GoLoadTestingApp/internal/appconfig"
+	"github.com/hakanngul/GoLoadTestingApp/internal/authprofile"
 	"github.com/hakanngul/GoLoadTestingApp/internal/cluster"
+	"github.com/hakanngul/GoLoadTestingApp/internal/environ"
 	"github.com/hakanngul/GoLoadTestingApp/internal/mcpguide"
 	"github.com/hakanngul/GoLoadTestingApp/internal/mcpserver"
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
@@ -30,6 +33,7 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/provision"
 	"github.com/hakanngul/GoLoadTestingApp/internal/runner"
 	"github.com/hakanngul/GoLoadTestingApp/internal/scheduler"
+	"github.com/hakanngul/GoLoadTestingApp/internal/secret"
 	"github.com/hakanngul/GoLoadTestingApp/internal/store"
 	"github.com/hakanngul/GoLoadTestingApp/internal/suite"
 	"github.com/hakanngul/GoLoadTestingApp/web"
@@ -42,8 +46,10 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	addr := flags.String("addr", envOr("GOLOAD_ADDR", ":8080"), "HTTP listen address")
 	db := flags.String("db", envOr("GOLOAD_DB", defaultDB),
-		`store: "sqlite:<path>" (or a path ending in .db), "postgres://..." / "postgresql://..." DSN, or "memory" for a throwaway in-memory store`)
+		`store: "sqlite:<path>" (or a path ending in .db), "postgres://user:password@host:5432/dbname" (PostgreSQL), "sqlserver://user:password@host:1433?database=dbname" (SQL Server), or "memory" for a throwaway in-memory store. Prefer the GOLOAD_DB environment variable for a URL with a password: flags show up in ps`)
 	token := flags.String("token", os.Getenv("GOLOAD_TOKEN"), "require this bearer token on /api (empty = no auth)")
+	registerDomainsFlag := flags.String("register-domains", os.Getenv("GOLOAD_REGISTER_DOMAINS"),
+		`email domains allowed to create their own account, e.g. "example.com,corp.example"; "*" = anyone; empty (default) = closed, superadmins add users`)
 	devCORS := flags.Bool("dev-cors", false, "allow the Vite dev server (localhost:5173) to call the API")
 	allowTargets := flags.String("allow-targets", os.Getenv("GOLOAD_ALLOWED_TARGETS"),
 		`target hosts runs may hit: "api.example.com,*.staging.example.com,10.0.0.0/8"; "*" allows all (development only)`)
@@ -53,6 +59,8 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		`delete finished runs older than this, checked at start and hourly: e.g. 90d, 720h (min 1h; 0 or empty = keep forever). A test's baseline and latest run are always kept`)
 	publicURL := flags.String("public-url", os.Getenv("GOLOAD_PUBLIC_URL"),
 		`externally reachable base URL of this server (e.g. https://goload.example.com), used for links in notifications; empty = no links`)
+	allowReset := flags.Bool("allow-reset", envBool("GOLOAD_ALLOW_RESET"),
+		"allow the full data reset in Settings -> Data cleanup (env GOLOAD_ALLOW_RESET=1); off by default, for local development")
 	mcpOn := flags.Bool("mcp", envBool("GOLOAD_MCP"), "serve an MCP (Streamable HTTP) endpoint at /mcp for remote AI agents; uses the caller's bearer token against the API (env GOLOAD_MCP)")
 	mcpReadOnly := flags.Bool("mcp-read-only", false, "with -mcp: hide every MCP tool that changes anything")
 	mcpMaxUsers := flags.Int("mcp-max-users", mcpserver.DefaultMaxUsers, "with -mcp: refuse runs with more virtual users")
@@ -91,9 +99,72 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	} else if n > 0 {
 		log.Info("marked interrupted runs", "count", n)
 	}
-	if retention > 0 {
+	// Secrets (webhook URLs) are encrypted at rest when GOLOAD_SECRET_KEY is
+	// set; values stored earlier as plain text are encrypted once now.
+	box, err := secret.FromEnvValue(os.Getenv(secret.KeyEnv))
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: %v\n", err)
+		return exitUsage
+	}
+	if se, ok := st.(store.SecretEncrypter); ok && box != nil {
+		se.SetSecretBox(box)
+		if n, err := se.EncryptSecrets(ctx); err != nil {
+			fmt.Fprintf(stderr, "serve: encrypt stored secrets: %v\n", err)
+			return exitRun
+		} else if n > 0 {
+			log.Info("encrypted stored secrets", "count", n)
+		}
+		log.Info("secret encryption is on: webhook URLs, Slack tokens and auth profile secrets are stored encrypted")
+	} else if box == nil {
+		log.Info("secret encryption is off: webhook URLs, Slack tokens and auth profile secrets are stored as plain text; set " + secret.KeyEnv + " (openssl rand -base64 32) to encrypt them")
+	}
+
+	if ns, ok := st.(store.NotificationStore); ok {
+		if _, err := ns.ListNotificationChannels(ctx); errors.Is(err, secret.ErrNoKey) || errors.Is(err, secret.ErrWrongKey) {
+			log.Error("stored webhook URLs are encrypted, but "+secret.KeyEnv+" is missing or wrong: notification channels are unavailable until the right key is set", "error", err)
+		}
+	}
+
+	allow, err := allowlist.Parse(*allowTargets)
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: %v\n", err)
+		return exitUsage
+	}
+	pubURL, err := appconfig.ParsePublicURL(*publicURL)
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: -public-url: %v\n", err)
+		return exitUsage
+	}
+	// Retention, public URL and the allowlist can be changed while running
+	// (Settings > General); what a superadmin saved there wins over the
+	// flags and environment this process started with.
+	live := appconfig.New(allow, retention, pubURL)
+	if ss, ok := st.(store.SettingsStore); ok {
+		rows, err := ss.ListSettings(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "serve: load settings: %v\n", err)
+			return exitRun
+		}
+		applied, warns := appconfig.ApplyStored(rows, live)
+		for _, w := range warns {
+			log.Warn("ignoring a stored setting", "problem", w)
+		}
+		if len(applied) > 0 {
+			log.Info("settings saved in the UI override the flags / environment", "keys", strings.Join(applied, ","))
+		}
+	}
+	switch cur := live.Allowlist(); {
+	case cur.Empty():
+		fmt.Fprintln(stderr, "serve: -allow-targets (or GOLOAD_ALLOWED_TARGETS) is required: list the hosts you own or have written permission to test; use \"*\" only for local development")
+		return exitUsage
+	case cur.AllowsAll():
+		log.Warn("target allowlist is \"*\": runs may send load to any host")
+	default:
+		log.Info("target allowlist", "entries", cur.String())
+	}
+	{
 		rctx, cancel := context.WithCancel(ctx)
-		wait, err := startRetention(rctx, st, retention, log)
+		wait, err := startRetention(rctx, st, live, log)
 		if err != nil {
 			cancel()
 			fmt.Fprintf(stderr, "serve: -retention: %v\n", err)
@@ -103,28 +174,26 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		defer func() { cancel(); wait() }()
 	}
 
-	allow, err := allowlist.Parse(*allowTargets)
-	if err != nil {
-		fmt.Fprintf(stderr, "serve: %v\n", err)
-		return exitUsage
+	ropts := runner.Options{Store: st, Version: version, Logger: log, Allow: live.Check}
+	// Every run starts in an environment (docs/environments-plan.md): the
+	// one it names or the default, read from the settings at start.
+	if ss, ok := st.(store.SettingsStore); ok {
+		ropts.Environments = func(ctx context.Context) (model.EnvironmentConfig, error) { return environ.Load(ctx, ss) }
 	}
-	switch {
-	case allow.Empty():
-		fmt.Fprintln(stderr, "serve: -allow-targets (or GOLOAD_ALLOWED_TARGETS) is required: list the hosts you own or have written permission to test; use \"*\" only for local development")
-		return exitUsage
-	case allow.AllowsAll():
-		log.Warn("target allowlist is \"*\": runs may send load to any host")
-	default:
-		log.Info("target allowlist", "entries", allow.String())
+	// Auth profiles: one shared, cached login per profile for every run,
+	// suite and worker (docs/auth-profiles.md). Login URLs are vetted by
+	// the same allowlist as targets.
+	var profiles *authprofile.Provider
+	if ps, ok := st.(store.AuthProfileStore); ok {
+		profiles = authprofile.New(authprofile.Options{Store: ps, Allow: live.Check})
+		ropts.AuthProfiles = profiles
 	}
-
-	ropts := runner.Options{Store: st, Version: version, Logger: log, Allow: allow.Check}
 	// Notifications (Slack / webhook) when runs and suite runs finish. Every
 	// built-in store keeps the channels.
 	var notifier *notify.Notifier
 	var onSuiteFinish func(model.SuiteRun)
 	if ns, ok := st.(store.NotificationStore); ok {
-		notifier = notify.New(notify.Options{Store: ns, PublicURL: *publicURL, Logger: log})
+		notifier = notify.New(notify.Options{Store: ns, PublicURLFunc: live.PublicURL, Logger: log, Report: api.RunReportHTML(st)})
 		ropts.OnFinish = notifier.RunFinished
 		onSuiteFinish = notifier.SuiteFinished
 	}
@@ -194,17 +263,65 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		close(schedDone)
 	}
 
+	registerDomains, err := api.ParseRegisterDomains(*registerDomainsFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: -register-domains (GOLOAD_REGISTER_DOMAINS): %v\n", err)
+		return exitUsage
+	}
+	if *token != "" {
+		switch {
+		case len(registerDomains) == 0:
+			log.Info("self sign-up is closed; superadmins add users in Settings → Users")
+		case registerDomains[0] == "*":
+			log.Warn("self sign-up is open to any email (GOLOAD_REGISTER_DOMAINS=*); anyone who reaches the UI can create a member account")
+		default:
+			log.Info("self sign-up is limited to email domains", "domains", strings.Join(registerDomains, ","))
+		}
+	}
+
 	ui, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		fmt.Fprintf(stderr, "ui: %v\n", err)
 		return exitRun
 	}
+	// User accounts are active with auth: an empty user table gets the
+	// first superadmin (GOLOAD_ADMIN_EMAIL / GOLOAD_ADMIN_PASSWORD). Without
+	// a configured password a random one is generated and printed once to
+	// stderr; a configured password is never printed.
+	if *token != "" {
+		email, password := os.Getenv("GOLOAD_ADMIN_EMAIL"), os.Getenv("GOLOAD_ADMIN_PASSWORD")
+		generated := password == ""
+		if generated {
+			if password, err = api.GenerateSuperadminPassword(); err != nil {
+				fmt.Fprintf(stderr, "serve: generate superadmin password: %v\n", err)
+				return exitRun
+			}
+		}
+		if email == "" {
+			email = api.DefaultSuperadminEmail
+		}
+		created, err := api.EnsureDefaultSuperadmin(ctx, st, email, password)
+		if err != nil {
+			fmt.Fprintf(stderr, "serve: create the first superadmin (GOLOAD_ADMIN_EMAIL / GOLOAD_ADMIN_PASSWORD): %v\n", err)
+			return exitUsage
+		}
+		switch {
+		case created && generated:
+			log.Warn("created the first superadmin with a generated password; sign in and change it, it is not shown again",
+				"email", email)
+			fmt.Fprintf(stderr, "\n  GoLoad first superadmin\n  email:    %s\n  password: %s\n  (set GOLOAD_ADMIN_PASSWORD to choose it; shown only once)\n\n", email, password)
+		case created:
+			log.Info("created the first superadmin from GOLOAD_ADMIN_EMAIL / GOLOAD_ADMIN_PASSWORD", "email", email)
+		}
+	}
 	apiHandler := api.NewServer(api.Config{
 		Store: st, Runner: mgr, UI: ui, Version: version,
-		Logger: log, AuthToken: *token, DevCORS: *devCORS, Retention: retention,
-		Scheduler: schedulerOrNil(sched),
-		Suites:    suitesOrNil(suites),
-		Notifier:  notifierOrNil(notifier),
+		Logger: log, AuthToken: *token, RegisterDomains: registerDomains, DevCORS: *devCORS, Retention: live.Retention(), Runtime: live,
+		AllowReset:   *allowReset,
+		Scheduler:    schedulerOrNil(sched),
+		Suites:       suitesOrNil(suites),
+		Notifier:     notifierOrNil(notifier),
+		AuthProfiles: authProfilesOrNil(profiles),
 	})
 	var handler http.Handler = apiHandler
 	if *mcpOn {
@@ -214,7 +331,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		mcpHandler := mcpserver.HTTPHandler(apiHandler, mcpserver.HTTPOptions{
 			Version: version, ReadOnly: *mcpReadOnly, MaxUsers: *mcpMaxUsers, MaxDuration: *mcpMaxDuration,
 			Guide: mcpguide.Guide(), CreateTestPrompt: mcpguide.CreateTestPrompt,
-			AuthRequired: *token != "", Logger: log, PublicURL: *publicURL,
+			AuthRequired: *token != "", Logger: log, PublicURLFunc: live.PublicURL,
 		})
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == mcpserver.HTTPPath {
@@ -299,34 +416,45 @@ const defaultDB = "sqlite:./goload.db"
 
 // storeSpec is a parsed -db value.
 type storeSpec struct {
-	kind string // "memory", "sqlite" or "postgres"
-	loc  string // sqlite: file path; postgres: DSN
+	kind string // "memory", "sqlite", "postgres" or "mssql"
+	loc  string // sqlite: file path; postgres, mssql: the connection string (holds the password: never log it)
 }
 
 // parseStoreSpec interprets -db: "memory", "sqlite:<path>", a bare path
-// ending in .db / .sqlite / .sqlite3, or a PostgreSQL DSN (postgres:// or
-// postgresql:// URL, or libpq "host=... dbname=..." form).
+// ending in .db / .sqlite / .sqlite3, a "postgres://" / "postgresql://"
+// URL, or a "sqlserver://" URL (SQL Server; "mssql://" is accepted too).
 func parseStoreSpec(v string) (storeSpec, error) {
 	v = strings.TrimSpace(v)
 	lower := strings.ToLower(v)
 	switch {
 	case v == "":
-		return storeSpec{}, errors.New(`empty; use "sqlite:<path>", "postgres://..." or "memory"`)
+		return storeSpec{}, errors.New(`empty; use "sqlite:<path>" or "memory"`)
 	case lower == "memory":
 		return storeSpec{kind: "memory"}, nil
+	case strings.HasPrefix(lower, "postgres://"), strings.HasPrefix(lower, "postgresql://"):
+		if u, err := url.Parse(v); err != nil || u.Hostname() == "" {
+			return storeSpec{}, errors.New(`a PostgreSQL URL needs a host: postgres://user:password@host:5432/dbname`)
+		}
+		return storeSpec{kind: "postgres", loc: v}, nil
+	case strings.HasPrefix(lower, "sqlserver://"), strings.HasPrefix(lower, "mssql://"):
+		// The driver only knows the sqlserver scheme.
+		v = "sqlserver://" + v[strings.Index(v, "://")+3:]
+		u, err := url.Parse(v)
+		if err != nil || u.Hostname() == "" {
+			return storeSpec{}, errors.New(`a SQL Server URL needs a host: sqlserver://user:password@host:1433?database=dbname`)
+		}
+		if u.Query().Get("database") == "" {
+			return storeSpec{}, errors.New(`a SQL Server URL needs the database: sqlserver://user:password@host:1433?database=dbname`)
+		}
+		return storeSpec{kind: "mssql", loc: v}, nil
 	case strings.HasPrefix(lower, "sqlite://"):
 		return sqliteSpec(v[len("sqlite://"):])
 	case strings.HasPrefix(lower, "sqlite:"):
 		return sqliteSpec(v[len("sqlite:"):])
-	case strings.HasPrefix(lower, "postgres://"), strings.HasPrefix(lower, "postgresql://"):
-		return storeSpec{kind: "postgres", loc: v}, nil
-	case strings.Contains(v, "=") && (strings.Contains(lower, "host=") || strings.Contains(lower, "dbname=")):
-		// libpq keyword/value DSN ("host=db dbname=goload ...").
-		return storeSpec{kind: "postgres", loc: v}, nil
 	case strings.HasSuffix(lower, ".db"), strings.HasSuffix(lower, ".sqlite"), strings.HasSuffix(lower, ".sqlite3"):
 		return sqliteSpec(v)
 	default:
-		return storeSpec{}, fmt.Errorf(`unrecognised store %q; use "sqlite:<path>", a path ending in .db, "postgres://..." or "memory"`, v)
+		return storeSpec{}, fmt.Errorf(`unrecognised store; use "sqlite:<path>", a path ending in .db, "postgres://user:password@host/dbname", "sqlserver://user:password@host:1433?database=dbname" or "memory"`)
 	}
 }
 
@@ -337,8 +465,7 @@ func sqliteSpec(path string) (storeSpec, error) {
 	return storeSpec{kind: "sqlite", loc: path}, nil
 }
 
-// describe is a log-safe location: the SQLite path, or the Postgres host
-// and database without credentials.
+// describe is a log-safe location: the SQLite path.
 func (s storeSpec) describe() string {
 	switch s.kind {
 	case "sqlite":
@@ -347,10 +474,17 @@ func (s storeSpec) describe() string {
 		}
 		return s.loc
 	case "postgres":
-		if u, err := url.Parse(s.loc); err == nil && u.Host != "" {
+		// Host and database only: the connection string holds the password.
+		if u, err := url.Parse(s.loc); err == nil {
 			return u.Host + u.Path
 		}
-		return "(keyword/value DSN)"
+		return "postgres"
+	case "mssql":
+		// Host and database only: the connection string holds the password.
+		if u, err := url.Parse(s.loc); err == nil {
+			return u.Host + "/" + u.Query().Get("database")
+		}
+		return "sqlserver"
 	default:
 		return "in-memory"
 	}
@@ -361,10 +495,12 @@ func (s storeSpec) String() string {
 	switch s.kind {
 	case "memory":
 		return "memory (data is lost on exit)"
-	case "sqlite":
-		return "sqlite " + s.describe()
-	default:
+	case "postgres":
 		return "postgres " + s.describe()
+	case "mssql":
+		return "sqlserver " + s.describe()
+	default:
+		return "sqlite " + s.describe()
 	}
 }
 
@@ -372,6 +508,10 @@ func openStore(ctx context.Context, spec storeSpec) (store.Store, error) {
 	switch spec.kind {
 	case "memory":
 		return store.NewMemory(), nil
+	case "postgres":
+		return store.NewPostgres(ctx, spec.loc)
+	case "mssql":
+		return store.NewMSSQL(ctx, spec.loc)
 	case "sqlite":
 		if dir := filepath.Dir(spec.loc); spec.loc != ":memory:" {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -380,7 +520,7 @@ func openStore(ctx context.Context, spec storeSpec) (store.Store, error) {
 		}
 		return store.NewSQLite(ctx, spec.loc)
 	default:
-		return store.NewPostgres(ctx, spec.loc)
+		return nil, fmt.Errorf("unsupported store kind %q", spec.kind)
 	}
 }
 
@@ -472,4 +612,12 @@ func suiteStarterOrNil(s *suite.Service) scheduler.SuiteStarter {
 		return nil
 	}
 	return s
+}
+
+// authProfilesOrNil keeps a nil *authprofile.Provider a nil interface.
+func authProfilesOrNil(p *authprofile.Provider) api.AuthProfileService {
+	if p == nil {
+		return nil
+	}
+	return p
 }

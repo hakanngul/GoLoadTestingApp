@@ -36,6 +36,7 @@ type WorkerMessage struct {
 	//	*WorkerMessage_Metric
 	//	*WorkerMessage_Errors
 	//	*WorkerMessage_Finished
+	//	*WorkerMessage_AuthExpired
 	Msg           isWorkerMessage_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -123,6 +124,15 @@ func (x *WorkerMessage) GetFinished() *RunFinished {
 	return nil
 }
 
+func (x *WorkerMessage) GetAuthExpired() *AuthExpired {
+	if x != nil {
+		if x, ok := x.Msg.(*WorkerMessage_AuthExpired); ok {
+			return x.AuthExpired
+		}
+	}
+	return nil
+}
+
 type isWorkerMessage_Msg interface {
 	isWorkerMessage_Msg()
 }
@@ -147,6 +157,10 @@ type WorkerMessage_Finished struct {
 	Finished *RunFinished `protobuf:"bytes,5,opt,name=finished,proto3,oneof"`
 }
 
+type WorkerMessage_AuthExpired struct {
+	AuthExpired *AuthExpired `protobuf:"bytes,6,opt,name=auth_expired,json=authExpired,proto3,oneof"`
+}
+
 func (*WorkerMessage_Hello) isWorkerMessage_Msg() {}
 
 func (*WorkerMessage_Heartbeat) isWorkerMessage_Msg() {}
@@ -156,6 +170,8 @@ func (*WorkerMessage_Metric) isWorkerMessage_Msg() {}
 func (*WorkerMessage_Errors) isWorkerMessage_Msg() {}
 
 func (*WorkerMessage_Finished) isWorkerMessage_Msg() {}
+
+func (*WorkerMessage_AuthExpired) isWorkerMessage_Msg() {}
 
 // First message on every stream.
 type Hello struct {
@@ -667,6 +683,7 @@ type MasterMessage struct {
 	//
 	//	*MasterMessage_Start
 	//	*MasterMessage_Stop
+	//	*MasterMessage_AuthUpdate
 	Msg           isMasterMessage_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -727,6 +744,15 @@ func (x *MasterMessage) GetStop() *StopRun {
 	return nil
 }
 
+func (x *MasterMessage) GetAuthUpdate() *AuthUpdate {
+	if x != nil {
+		if x, ok := x.Msg.(*MasterMessage_AuthUpdate); ok {
+			return x.AuthUpdate
+		}
+	}
+	return nil
+}
+
 type isMasterMessage_Msg interface {
 	isMasterMessage_Msg()
 }
@@ -739,9 +765,15 @@ type MasterMessage_Stop struct {
 	Stop *StopRun `protobuf:"bytes,2,opt,name=stop,proto3,oneof"`
 }
 
+type MasterMessage_AuthUpdate struct {
+	AuthUpdate *AuthUpdate `protobuf:"bytes,3,opt,name=auth_update,json=authUpdate,proto3,oneof"`
+}
+
 func (*MasterMessage_Start) isMasterMessage_Msg() {}
 
 func (*MasterMessage_Stop) isMasterMessage_Msg() {}
+
+func (*MasterMessage_AuthUpdate) isMasterMessage_Msg() {}
 
 type StartRun struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
@@ -752,8 +784,11 @@ type StartRun struct {
 	WorkerCount     int32                  `protobuf:"varint,5,opt,name=worker_count,json=workerCount,proto3" json:"worker_count,omitempty"`
 	StartAtUnixNano int64                  `protobuf:"varint,6,opt,name=start_at_unix_nano,json=startAtUnixNano,proto3" json:"start_at_unix_nano,omitempty"` // synchronized start
 	MaxErrorSamples int32                  `protobuf:"varint,7,opt,name=max_error_samples,json=maxErrorSamples,proto3" json:"max_error_samples,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Shared login of the scenario's auth profile (auth.profile), obtained
+	// by the master. Workers never log in themselves.
+	Auth          *AuthGrant `protobuf:"bytes,8,opt,name=auth,proto3" json:"auth,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StartRun) Reset() {
@@ -835,6 +870,249 @@ func (x *StartRun) GetMaxErrorSamples() int32 {
 	return 0
 }
 
+func (x *StartRun) GetAuth() *AuthGrant {
+	if x != nil {
+		return x.Auth
+	}
+	return nil
+}
+
+// AuthGrant is one login of an auth profile.
+type AuthGrant struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Vars             map[string]string      `protobuf:"bytes,1,rep,name=vars,proto3" json:"vars,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // extracted + secret variables
+	Cookies          []*AuthCookieSet       `protobuf:"bytes,2,rep,name=cookies,proto3" json:"cookies,omitempty"`                                                                     // cookies the login set
+	Account          string                 `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`                                                                     // username (informational)
+	Version          int64                  `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`                                                                    // increases with every login
+	ObtainedUnixNano int64                  `protobuf:"varint,5,opt,name=obtained_unix_nano,json=obtainedUnixNano,proto3" json:"obtained_unix_nano,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *AuthGrant) Reset() {
+	*x = AuthGrant{}
+	mi := &file_cluster_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuthGrant) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuthGrant) ProtoMessage() {}
+
+func (x *AuthGrant) ProtoReflect() protoreflect.Message {
+	mi := &file_cluster_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuthGrant.ProtoReflect.Descriptor instead.
+func (*AuthGrant) Descriptor() ([]byte, []int) {
+	return file_cluster_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AuthGrant) GetVars() map[string]string {
+	if x != nil {
+		return x.Vars
+	}
+	return nil
+}
+
+func (x *AuthGrant) GetCookies() []*AuthCookieSet {
+	if x != nil {
+		return x.Cookies
+	}
+	return nil
+}
+
+func (x *AuthGrant) GetAccount() string {
+	if x != nil {
+		return x.Account
+	}
+	return ""
+}
+
+func (x *AuthGrant) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *AuthGrant) GetObtainedUnixNano() int64 {
+	if x != nil {
+		return x.ObtainedUnixNano
+	}
+	return 0
+}
+
+type AuthCookieSet struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`                              // URL the cookies were set for
+	SetCookie     []string               `protobuf:"bytes,2,rep,name=set_cookie,json=setCookie,proto3" json:"set_cookie,omitempty"` // Set-Cookie header values
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AuthCookieSet) Reset() {
+	*x = AuthCookieSet{}
+	mi := &file_cluster_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuthCookieSet) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuthCookieSet) ProtoMessage() {}
+
+func (x *AuthCookieSet) ProtoReflect() protoreflect.Message {
+	mi := &file_cluster_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuthCookieSet.ProtoReflect.Descriptor instead.
+func (*AuthCookieSet) Descriptor() ([]byte, []int) {
+	return file_cluster_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *AuthCookieSet) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *AuthCookieSet) GetSetCookie() []string {
+	if x != nil {
+		return x.SetCookie
+	}
+	return nil
+}
+
+// Worker -> master: a step answered 401 with grant `version`; the master
+// logs in once more and sends AuthUpdate to every worker of the run.
+type AuthExpired struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Version       int64                  `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AuthExpired) Reset() {
+	*x = AuthExpired{}
+	mi := &file_cluster_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuthExpired) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuthExpired) ProtoMessage() {}
+
+func (x *AuthExpired) ProtoReflect() protoreflect.Message {
+	mi := &file_cluster_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuthExpired.ProtoReflect.Descriptor instead.
+func (*AuthExpired) Descriptor() ([]byte, []int) {
+	return file_cluster_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *AuthExpired) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *AuthExpired) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+// Master -> worker: a new login for the run.
+type AuthUpdate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Grant         *AuthGrant             `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AuthUpdate) Reset() {
+	*x = AuthUpdate{}
+	mi := &file_cluster_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuthUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuthUpdate) ProtoMessage() {}
+
+func (x *AuthUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_cluster_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuthUpdate.ProtoReflect.Descriptor instead.
+func (*AuthUpdate) Descriptor() ([]byte, []int) {
+	return file_cluster_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *AuthUpdate) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *AuthUpdate) GetGrant() *AuthGrant {
+	if x != nil {
+		return x.Grant
+	}
+	return nil
+}
+
 type StopRun struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
@@ -844,7 +1122,7 @@ type StopRun struct {
 
 func (x *StopRun) Reset() {
 	*x = StopRun{}
-	mi := &file_cluster_proto_msgTypes[10]
+	mi := &file_cluster_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -856,7 +1134,7 @@ func (x *StopRun) String() string {
 func (*StopRun) ProtoMessage() {}
 
 func (x *StopRun) ProtoReflect() protoreflect.Message {
-	mi := &file_cluster_proto_msgTypes[10]
+	mi := &file_cluster_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -869,7 +1147,7 @@ func (x *StopRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRun.ProtoReflect.Descriptor instead.
 func (*StopRun) Descriptor() ([]byte, []int) {
-	return file_cluster_proto_rawDescGZIP(), []int{10}
+	return file_cluster_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StopRun) GetRunId() string {
@@ -883,13 +1161,14 @@ var File_cluster_proto protoreflect.FileDescriptor
 
 const file_cluster_proto_rawDesc = "" +
 	"\n" +
-	"\rcluster.proto\x12\x11goload.cluster.v1\"\xba\x02\n" +
+	"\rcluster.proto\x12\x11goload.cluster.v1\"\xff\x02\n" +
 	"\rWorkerMessage\x120\n" +
 	"\x05hello\x18\x01 \x01(\v2\x18.goload.cluster.v1.HelloH\x00R\x05hello\x12<\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x1c.goload.cluster.v1.HeartbeatH\x00R\theartbeat\x129\n" +
 	"\x06metric\x18\x03 \x01(\v2\x1f.goload.cluster.v1.MetricReportH\x00R\x06metric\x129\n" +
 	"\x06errors\x18\x04 \x01(\v2\x1f.goload.cluster.v1.ErrorSamplesH\x00R\x06errors\x12<\n" +
-	"\bfinished\x18\x05 \x01(\v2\x1e.goload.cluster.v1.RunFinishedH\x00R\bfinishedB\x05\n" +
+	"\bfinished\x18\x05 \x01(\v2\x1e.goload.cluster.v1.RunFinishedH\x00R\bfinished\x12C\n" +
+	"\fauth_expired\x18\x06 \x01(\v2\x1e.goload.cluster.v1.AuthExpiredH\x00R\vauthExpiredB\x05\n" +
 	"\x03msg\"f\n" +
 	"\x05Hello\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x18\n" +
@@ -928,11 +1207,13 @@ const file_cluster_proto_rawDesc = "" +
 	"\vRunFinished\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12%\n" +
-	"\x0edata_exhausted\x18\x03 \x01(\bR\rdataExhausted\"}\n" +
+	"\x0edata_exhausted\x18\x03 \x01(\bR\rdataExhausted\"\xbf\x01\n" +
 	"\rMasterMessage\x123\n" +
 	"\x05start\x18\x01 \x01(\v2\x1b.goload.cluster.v1.StartRunH\x00R\x05start\x120\n" +
-	"\x04stop\x18\x02 \x01(\v2\x1a.goload.cluster.v1.StopRunH\x00R\x04stopB\x05\n" +
-	"\x03msg\"\xdd\x02\n" +
+	"\x04stop\x18\x02 \x01(\v2\x1a.goload.cluster.v1.StopRunH\x00R\x04stop\x12@\n" +
+	"\vauth_update\x18\x03 \x01(\v2\x1d.goload.cluster.v1.AuthUpdateH\x00R\n" +
+	"authUpdateB\x05\n" +
+	"\x03msg\"\x8f\x03\n" +
 	"\bStartRun\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12#\n" +
 	"\rscenario_yaml\x18\x02 \x01(\tR\fscenarioYaml\x12<\n" +
@@ -940,11 +1221,32 @@ const file_cluster_proto_rawDesc = "" +
 	"\fworker_index\x18\x04 \x01(\x05R\vworkerIndex\x12!\n" +
 	"\fworker_count\x18\x05 \x01(\x05R\vworkerCount\x12+\n" +
 	"\x12start_at_unix_nano\x18\x06 \x01(\x03R\x0fstartAtUnixNano\x12*\n" +
-	"\x11max_error_samples\x18\a \x01(\x05R\x0fmaxErrorSamples\x1a8\n" +
+	"\x11max_error_samples\x18\a \x01(\x05R\x0fmaxErrorSamples\x120\n" +
+	"\x04auth\x18\b \x01(\v2\x1c.goload.cluster.v1.AuthGrantR\x04auth\x1a8\n" +
 	"\n" +
 	"FilesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\" \n" +
+	"\x05value\x18\x02 \x01(\fR\x05value:\x028\x01\"\x9e\x02\n" +
+	"\tAuthGrant\x12:\n" +
+	"\x04vars\x18\x01 \x03(\v2&.goload.cluster.v1.AuthGrant.VarsEntryR\x04vars\x12:\n" +
+	"\acookies\x18\x02 \x03(\v2 .goload.cluster.v1.AuthCookieSetR\acookies\x12\x18\n" +
+	"\aaccount\x18\x03 \x01(\tR\aaccount\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\x03R\aversion\x12,\n" +
+	"\x12obtained_unix_nano\x18\x05 \x01(\x03R\x10obtainedUnixNano\x1a7\n" +
+	"\tVarsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"@\n" +
+	"\rAuthCookieSet\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1d\n" +
+	"\n" +
+	"set_cookie\x18\x02 \x03(\tR\tsetCookie\">\n" +
+	"\vAuthExpired\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\x03R\aversion\"W\n" +
+	"\n" +
+	"AuthUpdate\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x122\n" +
+	"\x05grant\x18\x02 \x01(\v2\x1c.goload.cluster.v1.AuthGrantR\x05grant\" \n" +
 	"\aStopRun\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId2`\n" +
 	"\vCoordinator\x12Q\n" +
@@ -962,7 +1264,7 @@ func file_cluster_proto_rawDescGZIP() []byte {
 	return file_cluster_proto_rawDescData
 }
 
-var file_cluster_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_cluster_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_cluster_proto_goTypes = []any{
 	(*WorkerMessage)(nil), // 0: goload.cluster.v1.WorkerMessage
 	(*Hello)(nil),         // 1: goload.cluster.v1.Hello
@@ -974,8 +1276,13 @@ var file_cluster_proto_goTypes = []any{
 	(*RunFinished)(nil),   // 7: goload.cluster.v1.RunFinished
 	(*MasterMessage)(nil), // 8: goload.cluster.v1.MasterMessage
 	(*StartRun)(nil),      // 9: goload.cluster.v1.StartRun
-	(*StopRun)(nil),       // 10: goload.cluster.v1.StopRun
-	nil,                   // 11: goload.cluster.v1.StartRun.FilesEntry
+	(*AuthGrant)(nil),     // 10: goload.cluster.v1.AuthGrant
+	(*AuthCookieSet)(nil), // 11: goload.cluster.v1.AuthCookieSet
+	(*AuthExpired)(nil),   // 12: goload.cluster.v1.AuthExpired
+	(*AuthUpdate)(nil),    // 13: goload.cluster.v1.AuthUpdate
+	(*StopRun)(nil),       // 14: goload.cluster.v1.StopRun
+	nil,                   // 15: goload.cluster.v1.StartRun.FilesEntry
+	nil,                   // 16: goload.cluster.v1.AuthGrant.VarsEntry
 }
 var file_cluster_proto_depIdxs = []int32{
 	1,  // 0: goload.cluster.v1.WorkerMessage.hello:type_name -> goload.cluster.v1.Hello
@@ -983,18 +1290,24 @@ var file_cluster_proto_depIdxs = []int32{
 	3,  // 2: goload.cluster.v1.WorkerMessage.metric:type_name -> goload.cluster.v1.MetricReport
 	6,  // 3: goload.cluster.v1.WorkerMessage.errors:type_name -> goload.cluster.v1.ErrorSamples
 	7,  // 4: goload.cluster.v1.WorkerMessage.finished:type_name -> goload.cluster.v1.RunFinished
-	4,  // 5: goload.cluster.v1.MetricReport.error_counts:type_name -> goload.cluster.v1.ErrorCount
-	5,  // 6: goload.cluster.v1.ErrorSamples.samples:type_name -> goload.cluster.v1.ErrorSample
-	9,  // 7: goload.cluster.v1.MasterMessage.start:type_name -> goload.cluster.v1.StartRun
-	10, // 8: goload.cluster.v1.MasterMessage.stop:type_name -> goload.cluster.v1.StopRun
-	11, // 9: goload.cluster.v1.StartRun.files:type_name -> goload.cluster.v1.StartRun.FilesEntry
-	0,  // 10: goload.cluster.v1.Coordinator.Connect:input_type -> goload.cluster.v1.WorkerMessage
-	8,  // 11: goload.cluster.v1.Coordinator.Connect:output_type -> goload.cluster.v1.MasterMessage
-	11, // [11:12] is the sub-list for method output_type
-	10, // [10:11] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	12, // 5: goload.cluster.v1.WorkerMessage.auth_expired:type_name -> goload.cluster.v1.AuthExpired
+	4,  // 6: goload.cluster.v1.MetricReport.error_counts:type_name -> goload.cluster.v1.ErrorCount
+	5,  // 7: goload.cluster.v1.ErrorSamples.samples:type_name -> goload.cluster.v1.ErrorSample
+	9,  // 8: goload.cluster.v1.MasterMessage.start:type_name -> goload.cluster.v1.StartRun
+	14, // 9: goload.cluster.v1.MasterMessage.stop:type_name -> goload.cluster.v1.StopRun
+	13, // 10: goload.cluster.v1.MasterMessage.auth_update:type_name -> goload.cluster.v1.AuthUpdate
+	15, // 11: goload.cluster.v1.StartRun.files:type_name -> goload.cluster.v1.StartRun.FilesEntry
+	10, // 12: goload.cluster.v1.StartRun.auth:type_name -> goload.cluster.v1.AuthGrant
+	16, // 13: goload.cluster.v1.AuthGrant.vars:type_name -> goload.cluster.v1.AuthGrant.VarsEntry
+	11, // 14: goload.cluster.v1.AuthGrant.cookies:type_name -> goload.cluster.v1.AuthCookieSet
+	10, // 15: goload.cluster.v1.AuthUpdate.grant:type_name -> goload.cluster.v1.AuthGrant
+	0,  // 16: goload.cluster.v1.Coordinator.Connect:input_type -> goload.cluster.v1.WorkerMessage
+	8,  // 17: goload.cluster.v1.Coordinator.Connect:output_type -> goload.cluster.v1.MasterMessage
+	17, // [17:18] is the sub-list for method output_type
+	16, // [16:17] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_cluster_proto_init() }
@@ -1008,10 +1321,12 @@ func file_cluster_proto_init() {
 		(*WorkerMessage_Metric)(nil),
 		(*WorkerMessage_Errors)(nil),
 		(*WorkerMessage_Finished)(nil),
+		(*WorkerMessage_AuthExpired)(nil),
 	}
 	file_cluster_proto_msgTypes[8].OneofWrappers = []any{
 		(*MasterMessage_Start)(nil),
 		(*MasterMessage_Stop)(nil),
+		(*MasterMessage_AuthUpdate)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1019,7 +1334,7 @@ func file_cluster_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_cluster_proto_rawDesc), len(file_cluster_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

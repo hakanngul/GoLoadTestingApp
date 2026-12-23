@@ -45,6 +45,10 @@ func cmdTry(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "invalid scenario:\n%v\n", err)
 		return exitUsage
 	}
+	if raw, rerr := os.ReadFile(fs.Arg(0)); rerr == nil && scenario.UsesEnv(raw) {
+		fmt.Fprintln(stderr, "try: the scenario uses {{env.…}} values, which come from a GoLoad server's environments; save it on a server and use 'goloadtest remote run' (or replace the values)")
+		return exitUsage
+	}
 	opts := trial.Options{ColumnsKnown: true}
 	if sc.Data != nil {
 		f, err := data.NewCSV(sc.Data.File, scenario.DataSequential)

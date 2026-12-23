@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { APIError, api } from '../api/client';
 import type { OverlapPolicy, Schedule, ScheduleKind, SchedulePreview, ScheduleRequest, Test } from '../api/types';
 import { fmtSeconds } from '../lib/format';
+import { trServer } from '../i18n/server.ts';
 import { useAsync, useDebounced, useNow } from '../lib/hooks';
 import { summarizeYaml, unitFor } from '../lib/scenario';
 import {
@@ -9,7 +11,7 @@ import {
   buildCron,
   buildLoadOverride,
   cronToRecurrence,
-  DAY_SHORT,
+  dayChip,
   defaultOnce,
   errorsFor,
   fieldErrors,
@@ -21,40 +23,16 @@ import {
   timezoneList,
   WEEK_ORDER,
   type LoadForm,
-  type LoadMode,
   type Preset,
   type Recurrence,
   type ScheduleTarget,
   unitForModel,
 } from '../lib/schedule';
 import { ProfileChart } from './charts';
-import { ErrorAlert, Icon, Modal } from './ui';
+import { LoadOverrideField } from './LoadOverrideField';
+import { AdvancedOptions, ErrorAlert, FieldErrors, Icon, Modal } from './ui';
 
-const PRESETS: { id: Preset; label: string }[] = [
-  { id: 'daily', label: 'Daily' },
-  { id: 'weekdays', label: 'Weekdays' },
-  { id: 'weekly', label: 'Weekly' },
-  { id: 'cron', label: 'Cron' },
-];
-
-const LOAD_MODES: { id: LoadMode; label: string }[] = [
-  { id: 'keep', label: 'Scenario load' },
-  { id: 'scale', label: 'Scale peak' },
-  { id: 'profile', label: 'Ramp & hold' },
-];
-
-function FieldErrors({ msgs }: { msgs: string[] }) {
-  if (msgs.length === 0) return null;
-  return (
-    <>
-      {msgs.map((m, i) => (
-        <div key={i} className="field-err">
-          {m}
-        </div>
-      ))}
-    </>
-  );
-}
+const PRESETS: Preset[] = ['daily', 'weekdays', 'weekly', 'cron'];
 
 /**
  * Creates or edits a schedule. `test` fixes the test (Schedule button on a
@@ -74,6 +52,7 @@ export function ScheduleDialog({
   onClose: () => void;
   onSaved: (s: Schedule) => void;
 }) {
+  const { t } = useTranslation(['suites', 'common']);
   const now = useNow(30000);
   const initialTz = schedule?.timezone || browserTimezone();
   const initialOnce = schedule?.kind === 'once' && schedule.at ? schedule.at.split('T') : null;
@@ -89,7 +68,7 @@ export function ScheduleDialog({
   }, [suiteId, suites.data]);
   const chosenSuite = suites.data?.find((su) => su.id === suiteId);
   const [testId, setTestId] = useState(schedule?.test_id ?? test?.id ?? tests?.[0]?.id ?? '');
-  const [name, setName] = useState(schedule?.name ?? (test ? `${test.name} nightly` : ''));
+  const [name, setName] = useState(schedule?.name ?? (test ? t('schedules.dialog.defaultName', { name: test.name }) : ''));
   const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
   const [kind, setKind] = useState<ScheduleKind>(schedule?.kind ?? 'recurring');
   const [date, setDate] = useState(initialOnce?.[0] ?? fallbackOnce.date);
@@ -109,7 +88,7 @@ export function ScheduleDialog({
   const [error, setError] = useState<unknown>(null);
   const [fe, setFe] = useState<Record<string, string[]>>({});
 
-  const chosen = test ?? tests?.find((t) => t.id === testId);
+  const chosen = test ?? tests?.find((te) => te.id === testId);
   const [testYaml, setTestYaml] = useState(chosen?.yaml ?? '');
   useEffect(() => {
     if (chosen?.yaml) {
@@ -120,7 +99,7 @@ export function ScheduleDialog({
     let alive = true;
     api
       .getTest(testId)
-      .then((t) => alive && setTestYaml(t.yaml))
+      .then((te) => alive && setTestYaml(te.yaml))
       .catch(() => alive && setTestYaml(''));
     return () => {
       alive = false;
@@ -208,9 +187,8 @@ export function ScheduleDialog({
     error instanceof APIError && error.details.length > 0
       ? unkeyed.length
         ? new APIError(error.status, error.message, unkeyed)
-        : new APIError(error.status, `${error.message} — see the highlighted fields`)
+        : new APIError(error.status, `${trServer(error.message)} — ${t('schedules.dialog.seeFields')}`)
       : error;
-  const unit = (u: 'users' | 'rate') => (u === 'users' ? 'VUs' : 'it/s');
   const tzDiffers = tz !== browserTimezone();
 
   return (
@@ -218,7 +196,7 @@ export function ScheduleDialog({
       title={
         <span className="row" style={{ gap: 8 }}>
           <Icon name="calendar" size={15} />
-          {schedule ? 'Edit schedule' : isSuite ? 'Schedule a suite' : 'Schedule a test'}
+          {schedule ? t('schedules.dialog.editTitle') : isSuite ? t('schedules.dialog.scheduleSuite') : t('schedules.dialog.scheduleTest')}
           {(isSuite ? chosenSuite : chosen) && (
             <span className="mono text-2" style={{ fontSize: 13, fontWeight: 500 }}>
               {(isSuite ? chosenSuite : chosen)?.name}
@@ -231,13 +209,14 @@ export function ScheduleDialog({
       footer={
         <>
           <label className="checkbox" style={{ marginRight: 'auto' }}>
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> {t('schedules.dialog.enabled')}
           </label>
           <button className="btn" onClick={onClose}>
-            Cancel
+            {t('common:actions.cancel')}
           </button>
           <button className="btn primary" onClick={save} disabled={!canSave}>
-            <Icon name="check" size={13} /> {busy ? 'Saving…' : schedule ? 'Save changes' : 'Create schedule'}
+            <Icon name="check" size={13} />{' '}
+            {busy ? t('common:actions.saving') : schedule ? t('common:actions.saveChanges') : t('schedules.dialog.create')}
           </button>
         </>
       }
@@ -249,13 +228,15 @@ export function ScheduleDialog({
             {!test && (
               <div className="field">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <label htmlFor={isSuite ? 'sch-suite' : 'sch-test'}>{isSuite ? 'Suite' : 'Test'}</label>
-                  <div className="segmented" role="tablist" aria-label="Schedule target">
+                  <label htmlFor={isSuite ? 'sch-suite' : 'sch-test'}>
+                    {isSuite ? t('schedules.dialog.suite') : t('schedules.dialog.test')}
+                  </label>
+                  <div className="segmented" role="tablist" aria-label={t('schedules.dialog.targetAria')}>
                     <button className={!isSuite ? 'on' : ''} onClick={() => setTarget('test')} role="tab" aria-selected={!isSuite}>
-                      Test
+                      {t('schedules.dialog.test')}
                     </button>
                     <button className={isSuite ? 'on' : ''} onClick={() => setTarget('suite')} role="tab" aria-selected={isSuite}>
-                      Suite
+                      {t('schedules.dialog.suite')}
                     </button>
                   </div>
                 </div>
@@ -268,8 +249,8 @@ export function ScheduleDialog({
                         </option>
                       ))}
                     </select>
-                    {suites.data && suites.data.length === 0 && <div className="hint">No suites yet — create one on the Suites page.</div>}
-                    {suites.error ? <ErrorAlert error={suites.error} title="Failed to load suites" /> : null}
+                    {suites.data && suites.data.length === 0 && <div className="hint">{t('schedules.dialog.noSuites')}</div>}
+                    {suites.error ? <ErrorAlert error={suites.error} title={t('schedules.dialog.suitesFailed')} /> : null}
                     <FieldErrors msgs={errorsFor(fe, 'suite_id', 'items/suite_id', 'items')} />
                   </>
                 ) : (
@@ -281,9 +262,9 @@ export function ScheduleDialog({
                       onChange={(e) => setTestId(e.target.value)}
                       disabled={!!schedule && !tests}
                     >
-                      {(tests ?? []).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
+                      {(tests ?? []).map((te) => (
+                        <option key={te.id} value={te.id}>
+                          {te.name}
                         </option>
                       ))}
                     </select>
@@ -293,12 +274,12 @@ export function ScheduleDialog({
               </div>
             )}
             <div className="field" style={test ? { gridColumn: 'span 2' } : undefined}>
-              <label htmlFor="sch-name">Name</label>
+              <label htmlFor="sch-name">{t('schedules.dialog.name')}</label>
               <input
                 id="sch-name"
                 className={`input ${errorsFor(fe, 'name').length ? 'invalid' : ''}`}
                 maxLength={200}
-                placeholder="e.g. Nightly regression"
+                placeholder={t('schedules.dialog.namePlaceholder')}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 autoFocus
@@ -309,11 +290,11 @@ export function ScheduleDialog({
 
           {/* ---------- when ---------- */}
           <section className="sched-section">
-            <div className="sched-section-title">When</div>
+            <div className="sched-section-title">{t('schedules.dialog.when')}</div>
             <div className="row wrap" style={{ gap: 10 }}>
-              <div className="segmented" role="tablist" aria-label="Schedule type">
+              <div className="segmented" role="tablist" aria-label={t('schedules.dialog.typeAria')}>
                 <button className={kind === 'once' ? 'on' : ''} onClick={() => setKind('once')} role="tab" aria-selected={kind === 'once'}>
-                  Once
+                  {t('schedules.dialog.once')}
                 </button>
                 <button
                   className={kind === 'recurring' ? 'on' : ''}
@@ -321,24 +302,24 @@ export function ScheduleDialog({
                   role="tab"
                   aria-selected={kind === 'recurring'}
                 >
-                  Recurring
+                  {t('schedules.dialog.recurring')}
                 </button>
               </div>
               {kind === 'recurring' && (
-                <div className="segmented" aria-label="Repeat">
+                <div className="segmented" aria-label={t('schedules.dialog.repeatAria')}>
                   {PRESETS.map((p) => (
                     <button
-                      key={p.id}
-                      className={rec.preset === p.id ? 'on' : ''}
+                      key={p}
+                      className={rec.preset === p ? 'on' : ''}
                       onClick={() =>
                         setRec((r) => ({
                           ...r,
-                          preset: p.id,
-                          cron: p.id === 'cron' && r.preset !== 'cron' ? buildCron(r) || r.cron : r.cron,
+                          preset: p,
+                          cron: p === 'cron' && r.preset !== 'cron' ? buildCron(r) || r.cron : r.cron,
                         }))
                       }
                     >
-                      {p.label}
+                      {t(`schedules.dialog.preset.${p}`)}
                     </button>
                   ))}
                 </div>
@@ -349,7 +330,7 @@ export function ScheduleDialog({
               {kind === 'once' ? (
                 <>
                   <div className="field">
-                    <label htmlFor="sch-date">Date</label>
+                    <label htmlFor="sch-date">{t('schedules.dialog.date')}</label>
                     <input
                       id="sch-date"
                       type="date"
@@ -360,29 +341,28 @@ export function ScheduleDialog({
                     <FieldErrors msgs={errorsFor(fe, 'at')} />
                   </div>
                   <div className="field">
-                    <label htmlFor="sch-time">Time</label>
+                    <label htmlFor="sch-time">{t('schedules.dialog.time')}</label>
                     <input id="sch-time" type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} />
                   </div>
                 </>
               ) : rec.preset === 'cron' ? (
                 <div className="field" style={{ gridColumn: 'span 2' }}>
-                  <label htmlFor="sch-cron">Cron expression</label>
+                  <label htmlFor="sch-cron">{t('schedules.dialog.cronExpr')}</label>
                   <input
                     id="sch-cron"
                     className={`input mono ${errorsFor(fe, 'cron').length || (preview && !preview.valid) ? 'invalid' : ''}`}
-                    placeholder="minute hour day-of-month month day-of-week"
+                    placeholder={t('schedules.dialog.cronPlaceholder')}
                     value={rec.cron}
                     onChange={(e) => setRec((r) => ({ ...r, cron: e.target.value }))}
                   />
                   <div className="hint">
-                    5 fields: <code>minute hour day month weekday</code>, e.g. <code>*/30 8-18 * * 1-5</code> (every 30 min, 08–18 h,
-                    Mon–Fri). <code>@daily</code>, <code>@hourly</code> also work.
+                    <Trans t={t} i18nKey="schedules.dialog.cronHint" components={{ code: <code /> }} />
                   </div>
                 </div>
               ) : (
                 <>
                   <div className="field">
-                    <label htmlFor="sch-rtime">Time</label>
+                    <label htmlFor="sch-rtime">{t('schedules.dialog.time')}</label>
                     <input
                       id="sch-rtime"
                       type="time"
@@ -393,8 +373,8 @@ export function ScheduleDialog({
                   </div>
                   {rec.preset === 'weekly' ? (
                     <div className="field">
-                      <span className="label">Days</span>
-                      <div className="day-chips" role="group" aria-label="Days of the week">
+                      <span className="label">{t('schedules.dialog.days')}</span>
+                      <div className="day-chips" role="group" aria-label={t('schedules.dialog.daysAria')}>
                         {WEEK_ORDER.map((d) => {
                           const on = rec.days.includes(d);
                           return (
@@ -404,7 +384,7 @@ export function ScheduleDialog({
                               aria-pressed={on}
                               onClick={() => setRec((r) => ({ ...r, days: on ? r.days.filter((x) => x !== d) : [...r.days, d] }))}
                             >
-                              {DAY_SHORT[d].slice(0, 2)}
+                              {dayChip(d)}
                             </button>
                           );
                         })}
@@ -412,16 +392,16 @@ export function ScheduleDialog({
                     </div>
                   ) : (
                     <div className="field">
-                      <span className="label">Repeats</span>
+                      <span className="label">{t('schedules.dialog.repeats')}</span>
                       <div className="hint" style={{ paddingTop: 7 }}>
-                        {rec.preset === 'daily' ? 'Every day' : 'Monday to Friday'}
+                        {rec.preset === 'daily' ? t('schedules.dialog.everyDay') : t('schedules.dialog.mondayToFriday')}
                       </div>
                     </div>
                   )}
                 </>
               )}
               <div className="field" style={{ gridColumn: 'span 2' }}>
-                <label htmlFor="sch-tz">Time zone</label>
+                <label htmlFor="sch-tz">{t('schedules.dialog.timeZone')}</label>
                 <select
                   id="sch-tz"
                   className={`input ${errorsFor(fe, 'timezone').length ? 'invalid' : ''}`}
@@ -430,7 +410,7 @@ export function ScheduleDialog({
                 >
                   {zones.map((z) => (
                     <option key={z} value={z}>
-                      {z === browserTimezone() ? `${z} (this browser)` : z}
+                      {z === browserTimezone() ? t('schedules.dialog.thisBrowser', { zone: z }) : z}
                     </option>
                   ))}
                 </select>
@@ -442,167 +422,103 @@ export function ScheduleDialog({
           {/* ---------- load ---------- */}
           {isSuite ? (
             <section className="sched-section">
-              <div className="sched-section-title">Load</div>
-              <div className="hint">Each test in the suite uses its own load (set in the suite).</div>
+              <div className="sched-section-title">{t('schedules.dialog.load')}</div>
+              <div className="hint">{t('schedules.dialog.suiteLoadHint')}</div>
             </section>
           ) : (
             <section className="sched-section">
-              <div className="sched-section-title">Load</div>
-              <div className="segmented" aria-label="Load">
-                {LOAD_MODES.map((m) => (
-                  <button key={m.id} className={load.mode === m.id ? 'on' : ''} onClick={() => setLoad((l) => ({ ...l, mode: m.id }))}>
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-              <div className="hint" style={{ marginTop: 8 }}>
-                {load.mode === 'keep' &&
-                  (sum
-                    ? `Runs the scenario as saved: ${sum.model} model, peak ${sum.peak} ${unitFor(sum.model)}, ${fmtSeconds(sum.total)}.`
-                    : 'Runs the scenario as saved.')}
-                {load.mode === 'scale' &&
-                  'Keeps the stage shape and duration; every stage target is scaled so the peak becomes the new value.'}
-                {load.mode === 'profile' &&
-                  'Replaces the stages with ramp-up → hold → optional ramp-down. Virtual users run the closed model, it/s the open model.'}{' '}
-                The saved test is never changed.
-              </div>
-              {load.mode !== 'keep' && (
-                <div className="sched-grid" style={{ marginTop: 12 }}>
-                  <div className="field">
-                    <label htmlFor="sch-target">{load.mode === 'scale' ? 'New peak' : 'Target'}</label>
-                    <div className="input-unit">
-                      <input
-                        id="sch-target"
-                        className={`input num ${errorsFor(allErrors, 'load.users', 'load.rate').length ? 'invalid' : ''}`}
-                        inputMode="numeric"
-                        value={load.target}
-                        onChange={(e) => setLoad((l) => ({ ...l, target: e.target.value }))}
-                      />
-                      <select
-                        className="input"
-                        aria-label="Unit"
-                        value={load.unit}
-                        onChange={(e) => setLoad((l) => ({ ...l, unit: e.target.value as 'users' | 'rate' }))}
-                      >
-                        <option value="users">VUs</option>
-                        <option value="rate">it/s</option>
-                      </select>
-                    </div>
-                  </div>
-                  {load.mode === 'profile' ? (
-                    <div className="field">
-                      <span className="label">Ramp-up · Hold · Ramp-down</span>
-                      <div className="dur-triple">
-                        <input
-                          aria-label="Ramp-up"
-                          className={`input mono ${allErrors['load.ramp_up_ms'] ? 'invalid' : ''}`}
-                          placeholder="30s"
-                          value={load.rampUp}
-                          onChange={(e) => setLoad((l) => ({ ...l, rampUp: e.target.value }))}
-                        />
-                        <input
-                          aria-label="Hold"
-                          className={`input mono ${allErrors['load.hold_ms'] ? 'invalid' : ''}`}
-                          placeholder="10m"
-                          value={load.hold}
-                          onChange={(e) => setLoad((l) => ({ ...l, hold: e.target.value }))}
-                        />
-                        <input
-                          aria-label="Ramp-down"
-                          className={`input mono ${allErrors['load.ramp_down_ms'] ? 'invalid' : ''}`}
-                          placeholder="0s"
-                          value={load.rampDown}
-                          onChange={(e) => setLoad((l) => ({ ...l, rampDown: e.target.value }))}
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="field">
-                      <span className="label">Scenario peak</span>
-                      <div className="hint" style={{ paddingTop: 7 }}>
-                        {sum ? `${sum.peak} ${unitFor(sum.model)} → ${load.target || '?'} ${unit(load.unit)}` : '—'}
-                      </div>
-                    </div>
-                  )}
-                  <div style={{ gridColumn: 'span 2' }}>
-                    <FieldErrors msgs={errorsFor(allErrors, 'load')} />
-                  </div>
-                </div>
-              )}
+              <div className="sched-section-title">{t('schedules.dialog.load')}</div>
+              <LoadOverrideField
+                load={load}
+                onChange={setLoad}
+                info={sum ? { model: sum.model, peak: sum.peak, total: sum.total } : undefined}
+                errors={allErrors}
+                idPrefix="sch"
+              />
             </section>
           )}
 
           {/* ---------- run options ---------- */}
           <section className="sched-section">
-            <div className="sched-section-title">Run options</div>
-            <div className="sched-grid three">
-              {!isSuite && (
-                <div className="field">
-                  <label htmlFor="sch-workers">Workers</label>
-                  <input
-                    id="sch-workers"
-                    className={`input num ${workersOk ? '' : 'invalid'}`}
-                    type="number"
-                    min={1}
-                    max={1000}
-                    value={workers}
-                    onChange={(e) => setWorkers(e.target.value)}
-                  />
+            <AdvancedOptions
+              title={t('schedules.dialog.runOptions')}
+              hint={t('schedules.dialog.runOptionsHint')}
+              forceOpen={errorsFor(fe, 'workers', 'overlap', 'queue_timeout_ms', 'label', 'notes').length > 0 || !workersOk || !queueOk}
+            >
+                <div className="sched-grid three">
+                  {!isSuite && (
+                    <div className="field">
+                      <label htmlFor="sch-workers">{t('schedules.dialog.workers')}</label>
+                      <input
+                        id="sch-workers"
+                        className={`input num ${workersOk ? '' : 'invalid'}`}
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={workers}
+                        onChange={(e) => setWorkers(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  <div className="field">
+                    <label htmlFor="sch-overlap">{t('schedules.dialog.ifActive')}</label>
+                    <select
+                      id="sch-overlap"
+                      className="input"
+                      value={overlap}
+                      onChange={(e) => setOverlap(e.target.value as OverlapPolicy)}
+                    >
+                      <option value="skip">{t('schedules.dialog.skipRun')}</option>
+                      <option value="queue">{t('schedules.dialog.waitRun')}</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="sch-queue">{t('schedules.dialog.waitAtMost')}</label>
+                    <div className="input-unit">
+                      <input
+                        id="sch-queue"
+                        className={`input num ${queueOk ? '' : 'invalid'}`}
+                        inputMode="numeric"
+                        value={queueMin}
+                        disabled={overlap !== 'queue'}
+                        onChange={(e) => setQueueMin(e.target.value)}
+                      />
+                      <span className="unit-addon">{t('schedules.dialog.minutesUnit')}</span>
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="sch-label">
+                      <Trans t={t} i18nKey="schedules.dialog.runLabel" components={{ opt: <span className="label-opt" /> }} />
+                    </label>
+                    <input
+                      id="sch-label"
+                      className={`input mono ${errorsFor(fe, 'label').length ? 'invalid' : ''}`}
+                      maxLength={100}
+                      placeholder={`scheduled: ${name.trim() || '…'}`}
+                      value={label}
+                      onChange={(e) => setLabel(e.target.value)}
+                    />
+                  </div>
+                  <div className="field" style={{ gridColumn: 'span 2' }}>
+                    <label htmlFor="sch-notes">
+                      <Trans t={t} i18nKey="schedules.dialog.notes" components={{ opt: <span className="label-opt" /> }} />
+                    </label>
+                    <input id="sch-notes" className="input" maxLength={10000} value={notes} onChange={(e) => setNotes(e.target.value)} />
+                  </div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <FieldErrors msgs={errorsFor(fe, 'workers', 'overlap', 'queue_timeout_ms', 'label', 'notes')} />
+                  </div>
                 </div>
-              )}
-              <div className="field">
-                <label htmlFor="sch-overlap">If a run is active</label>
-                <select id="sch-overlap" className="input" value={overlap} onChange={(e) => setOverlap(e.target.value as OverlapPolicy)}>
-                  <option value="skip">Skip this run</option>
-                  <option value="queue">Wait, then run</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="sch-queue">Wait at most</label>
-                <div className="input-unit">
-                  <input
-                    id="sch-queue"
-                    className={`input num ${queueOk ? '' : 'invalid'}`}
-                    inputMode="numeric"
-                    value={queueMin}
-                    disabled={overlap !== 'queue'}
-                    onChange={(e) => setQueueMin(e.target.value)}
-                  />
-                  <span className="unit-addon">min</span>
-                </div>
-              </div>
-              <div className="field">
-                <label htmlFor="sch-label">
-                  Run label <span className="label-opt">optional</span>
-                </label>
-                <input
-                  id="sch-label"
-                  className={`input mono ${errorsFor(fe, 'label').length ? 'invalid' : ''}`}
-                  maxLength={100}
-                  placeholder={`scheduled: ${name.trim() || '…'}`}
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
-              </div>
-              <div className="field" style={{ gridColumn: 'span 2' }}>
-                <label htmlFor="sch-notes">
-                  Notes <span className="label-opt">optional, copied to each run</span>
-                </label>
-                <input id="sch-notes" className="input" maxLength={10000} value={notes} onChange={(e) => setNotes(e.target.value)} />
-              </div>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <FieldErrors msgs={errorsFor(fe, 'workers', 'overlap', 'queue_timeout_ms', 'label', 'notes')} />
-              </div>
-            </div>
+            </AdvancedOptions>
           </section>
-          <ErrorAlert error={generalError} title={schedule ? 'Could not save' : 'Could not create schedule'} />
+          <ErrorAlert error={generalError} title={schedule ? t('schedules.dialog.saveFailed') : t('schedules.dialog.createFailed')} />
         </div>
 
         {/* ---------- aside ---------- */}
         <aside className="sched-aside">
           <div className="sched-card">
             <div className="sched-card-title">
-              <Icon name="clock" size={13} /> Next runs
+              <Icon name="clock" size={13} /> {t('schedules.dialog.nextRuns')}
             </div>
             {!preview ? (
               <div className="hint">…</div>
@@ -610,39 +526,46 @@ export function ScheduleDialog({
               <div className="stack" style={{ gap: 4 }}>
                 {preview.errors.map((e, i) => (
                   <div key={i} className="field-err">
-                    {e}
+                    {trServer(e)}
                   </div>
                 ))}
               </div>
             ) : (
               <ol className="next-runs">
-                {preview.times.map((t) => (
-                  <li key={t}>
-                    <span className="nr-when">{fmtInZone(t, tz)}</span>
-                    <span className="nr-rel">{fmtRelative(t, now)}</span>
-                    {tzDiffers && <span className="nr-local">{fmtInZone(t, browserTimezone())} here</span>}
+                {preview.times.map((at) => (
+                  <li key={at}>
+                    <span className="nr-when">{fmtInZone(at, tz)}</span>
+                    <span className="nr-rel">{fmtRelative(at, now)}</span>
+                    {tzDiffers && (
+                      <span className="nr-local">{t('schedules.dialog.localTime', { time: fmtInZone(at, browserTimezone()) })}</span>
+                    )}
                   </li>
                 ))}
               </ol>
             )}
             <div className="hint sched-note">
-              The server must be running at these times. Runs it misses while stopped are recorded as <b>missed</b>, not run late.
+              <Trans t={t} i18nKey="schedules.dialog.serverNote" components={{ b: <b /> }} />
             </div>
           </div>
           {!isSuite && (
             <div className="sched-card">
               <div className="sched-card-title">
-                <Icon name="runs" size={13} /> Load of each run
+                <Icon name="runs" size={13} /> {t('schedules.dialog.loadOfRun')}
               </div>
               {local ? (
                 <>
                   <div className="hint" style={{ marginBottom: 4 }}>
-                    {local.model} · peak {local.peak} {unitFor(local.model)} · {fmtSeconds(local.total)}
+                    {t('schedules.dialog.profileSummary', {
+                      model: local.model === 'closed' ? t('schedules.dialog.modelClosed') : t('schedules.dialog.modelOpen'),
+                      peak: local.peak,
+                      unit: unitFor(local.model),
+                      duration: fmtSeconds(local.total),
+                    })}
                   </div>
                   <ProfileChart points={local.points} unit={unitFor(local.model)} height={130} />
                 </>
               ) : (
-                <div className="hint">Enter a valid load to see the profile.</div>
+                <div className="hint">{t('schedules.dialog.invalidLoad')}</div>
               )}
             </div>
           )}

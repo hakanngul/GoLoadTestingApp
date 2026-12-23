@@ -72,6 +72,9 @@ type Run struct {
 	// StartedBy records who started the run: "admin" (master token),
 	// "token:<name>", "schedule:<name>" or "" (auth disabled / unknown).
 	StartedBy string `json:"started_by,omitempty"`
+	// Environment is the environment the run was started in ("" for runs
+	// from before environments existed). The run's YAML has its addresses.
+	Environment string `json:"environment,omitempty"`
 }
 
 // Summary is an aggregate over a time window (whole run or one step).
@@ -88,6 +91,8 @@ type Summary struct {
 	P99Ms     float64            `json:"p99_ms"`
 	MaxMs     float64            `json:"max_ms"`
 	ByStep    map[string]Summary `json:"by_step,omitempty"`
+	// Breakpoint is set on stress runs only.
+	Breakpoint *Breakpoint `json:"breakpoint,omitempty"`
 }
 
 // ThresholdResult is a threshold and its evaluated outcome.
@@ -116,6 +121,7 @@ type MetricPoint struct {
 	ErrorRate  float64   `json:"error_rate"`
 	MeanMs     float64   `json:"mean_ms"`
 	P50Ms      float64   `json:"p50_ms"`
+	P90Ms      float64   `json:"p90_ms,omitempty"` // 0 for points stored before it existed
 	P95Ms      float64   `json:"p95_ms"`
 	P99Ms      float64   `json:"p99_ms"`
 	MaxMs      float64   `json:"max_ms"`
@@ -167,6 +173,9 @@ type ValidateRequest struct {
 type TryRequest struct {
 	YAML   string `json:"yaml"`
 	TestID string `json:"test_id,omitempty"`
+	// Environment sends the request to this environment's addresses (""
+	// = the default environment), like a run.
+	Environment string `json:"environment,omitempty"`
 }
 
 // Try step states.
@@ -307,6 +316,10 @@ type StartRunRequest struct {
 	// own load). Applied to a copy of the scenario; the test is not
 	// changed (same semantics as a schedule's or suite item's override).
 	Load *LoadOverride `json:"load,omitempty"`
+	// Environment runs the test against this environment's addresses (see
+	// EnvironmentConfig); "" = the default environment. The API resolves
+	// it and rewrites the scenario before Start; Start records the name.
+	Environment string `json:"environment,omitempty"`
 	// ScheduleID is set by the scheduler (never from a request body) and
 	// recorded as Run.ScheduleID.
 	ScheduleID string `json:"-"`
@@ -412,6 +425,43 @@ type TrendPoint struct {
 	IsBaseline bool      `json:"is_baseline"`
 }
 
+// CapacityReport is GET /api/reports/capacity: finished runs of a date
+// range with the numbers a capacity view needs. Newest first.
+type CapacityReport struct {
+	From time.Time     `json:"from"`
+	To   time.Time     `json:"to"`
+	Runs []CapacityRun `json:"runs"`
+	// Truncated: more runs matched than the report returns (the oldest
+	// were left out).
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// CapacityRun is one row of a CapacityReport.
+type CapacityRun struct {
+	ID         string     `json:"id"`
+	TestID     string     `json:"test_id"`
+	TestName   string     `json:"test_name"`
+	Status     RunStatus  `json:"status"`
+	Label      string     `json:"label,omitempty"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	DurationS  float64    `json:"duration_s"`
+	Workers    int        `json:"workers"`
+	// Host is the lower-case host of the scenario's target.base_url ("" if
+	// the scenario does not parse).
+	Host string `json:"host"`
+	// LoadModel is "open" or "closed".
+	LoadModel string `json:"load_model"`
+	// PeakVUs is the most concurrent virtual users (closed model) or
+	// in-flight iterations (open model) in any second of the run.
+	PeakVUs int64 `json:"peak_vus"`
+	// PeakRPS is the highest requests per second in a full second.
+	PeakRPS float64 `json:"peak_rps"`
+	// Summary is the whole-run summary with by_step; nil for runs that
+	// recorded nothing.
+	Summary *Summary `json:"summary,omitempty"`
+}
+
 // Overview is GET /api/reports/overview: the reporting dashboard.
 type Overview struct {
 	Since      time.Time    `json:"since"` // ?days= window start (default 30 days)
@@ -430,7 +480,7 @@ type TestHealth struct {
 	TestID    string      `json:"test_id"`
 	TestName  string      `json:"test_name"`
 	LatestRun *Run        `json:"latest_run,omitempty"`
-	Baseline  *Comparison `json:"baseline,omitempty"` // latest vs baseline (steady window)
+	Baseline  *Comparison `json:"baseline,omitempty"` // latest vs baseline (whole run)
 	PassRate  float64     `json:"pass_rate"`          // passed / finished runs in the period
 	RunCount  int         `json:"run_count"`
 }
@@ -526,18 +576,80 @@ const (
 	// LoadProfile replaces the stages with ramp-up, hold and an optional
 	// ramp-down to 0; Users selects the closed model, Rate the open one.
 	LoadProfile = "profile"
+	// LoadStress ramps the load linearly from From to the ceiling (Users or
+	// Rate) over WindowMs and stops the run when the target breaks: see
+	// StressSpec and Breakpoint. Single runs only (not schedules or suites).
+	LoadStress = "stress"
 )
 
 // LoadOverride changes the load of a scheduled run. Exactly one of Users
 // and Rate is set. The stored test is never modified: the override is
 // applied to a copy of the scenario when the schedule fires.
 type LoadOverride struct {
-	Mode       string  `json:"mode"`                   // scale | profile
-	Users      int     `json:"users,omitempty"`        // peak virtual users (closed model)
-	Rate       int     `json:"rate,omitempty"`         // peak iterations per second (open model)
+	Mode       string  `json:"mode"`                   // scale | profile | stress
+	Users      int     `json:"users,omitempty"`        // peak virtual users (closed model); stress: ceiling
+	Rate       int     `json:"rate,omitempty"`         // peak iterations per second (open model); stress: ceiling
 	RampUpMs   float64 `json:"ramp_up_ms,omitempty"`   // profile: 0 = start at full load
 	HoldMs     float64 `json:"hold_ms,omitempty"`      // profile: required (> 0)
 	RampDownMs float64 `json:"ramp_down_ms,omitempty"` // profile: 0 = stop at full load
+	// Stress mode only. From is the starting level (VUs or it/s, default 1),
+	// WindowMs the time over which the load rises to the ceiling.
+	From     int         `json:"from,omitempty"`
+	WindowMs float64     `json:"window_ms,omitempty"`
+	Stress   *StressSpec `json:"stress,omitempty"` // nil = defaults
+}
+
+// StressSpec tunes what counts as "the target broke" in a stress run. Zero
+// values mean the default; the defaults are in package stress.
+type StressSpec struct {
+	// ErrorRate is the error fraction (0..1) at or above which a second is
+	// unhealthy. Default 0.05.
+	ErrorRate float64 `json:"error_rate,omitempty"`
+	// P95Factor: a second is unhealthy when its p95 is at least this many
+	// times the warm-up p95 (and at least 200 ms). Default 5.
+	P95Factor float64 `json:"p95_factor,omitempty"`
+	// P95Ms is an optional absolute p95 (milliseconds) that also marks a
+	// second unhealthy. 0 = not used.
+	P95Ms float64 `json:"p95_ms,omitempty"`
+	// SustainS is the number of consecutive unhealthy seconds that make the
+	// break. Default 10.
+	SustainS int `json:"sustain_s,omitempty"`
+	// WarmupS is the time at the start used to learn the normal p95; no
+	// break is declared before it ends. Default 30.
+	WarmupS int `json:"warmup_s,omitempty"`
+	// Continue keeps the run going after a break (default: stop it).
+	Continue bool `json:"continue,omitempty"`
+}
+
+// Breakpoint verdicts.
+const (
+	BreakBroke            = "broke"             // the target broke at Level
+	BreakNotReached       = "not_reached"       // no break up to the ceiling
+	BreakGeneratorLimited = "generator_limited" // the load generator saturated first
+	BreakStopped          = "stopped"           // the run was stopped before a verdict
+)
+
+// Breakpoint is the result of a stress run (Summary.Breakpoint).
+type Breakpoint struct {
+	Verdict string `json:"verdict"`
+	// Reason is what broke: errors | latency | stalled | dropped ("" unless
+	// Verdict is broke or generator_limited).
+	Reason string  `json:"reason,omitempty"`
+	AtS    float64 `json:"at_s,omitempty"` // second the degradation began
+	// Level is the load (VUs or it/s, see Unit) of the last healthy second
+	// before the break, with the RPS and p95 measured then.
+	Level   float64 `json:"level"`
+	Unit    string  `json:"unit"` // vus | its
+	RPS     float64 `json:"rps"`
+	P95Ms   float64 `json:"p95_ms"`
+	PeakRPS float64 `json:"peak_rps"` // best RPS seen in a healthy second
+	// BaselineP95Ms is the warm-up p95 the latency rule is relative to.
+	BaselineP95Ms float64 `json:"baseline_p95_ms,omitempty"`
+	ErrorRate     float64 `json:"error_rate,omitempty"`    // at the break
+	BreachP95Ms   float64 `json:"breach_p95_ms,omitempty"` // at the break
+	GeneratorCPU  float64 `json:"generator_cpu,omitempty"` // 0..1 at the break
+	Ceiling       float64 `json:"ceiling"`
+	Message       string  `json:"message"`
 }
 
 // ScheduleSpec is the user-editable part of a schedule.
@@ -738,6 +850,9 @@ const (
 	NotifySlack = "slack"
 	// NotifyWebhook posts a JSON event document to any HTTP endpoint.
 	NotifyWebhook = "webhook"
+	// NotifySlackApp posts through a Slack app (bot token and channel id)
+	// and attaches the run's HTML report as a file.
+	NotifySlackApp = "slack_app"
 )
 
 // Notification events a channel can subscribe to.
@@ -756,9 +871,12 @@ const (
 type NotificationChannel struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Kind is NotifySlack or NotifyWebhook.
+	// Kind is NotifySlack, NotifyWebhook or NotifySlackApp.
 	Kind string `json:"kind"`
-	URL  string `json:"url"`
+	// URL is the channel's secret destination: the webhook URL, or for
+	// NotifySlackApp the encoded channel id and bot token (see
+	// notify.SlackAppURL).
+	URL string `json:"url"`
 	// Events lists the subscribed events (EventRunFinished,
 	// EventSuiteFinished).
 	Events []string `json:"events"`
@@ -773,10 +891,12 @@ type NotificationChannel struct {
 // NotificationView is the API representation of a NotificationChannel:
 // the URL is never returned, only URLMasked.
 type NotificationView struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Kind         string    `json:"kind"`
-	URLMasked    string    `json:"url_masked"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	URLMasked string `json:"url_masked"`
+	// SlackChannel is the Slack channel id of a NotifySlackApp channel.
+	SlackChannel string    `json:"slack_channel,omitempty"`
 	Events       []string  `json:"events"`
 	OnlyFailures bool      `json:"only_failures"`
 	Enabled      bool      `json:"enabled"`
@@ -789,9 +909,13 @@ type NotificationView struct {
 // Enabled defaults to true on create and keeps the stored value on update
 // when omitted.
 type NotificationRequest struct {
-	Name         string   `json:"name"`
-	Kind         string   `json:"kind"`
-	URL          string   `json:"url"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	URL  string `json:"url"`
+	// SlackChannel and SlackToken configure a NotifySlackApp channel (URL
+	// is not used). On update an empty token keeps the stored one.
+	SlackChannel string   `json:"slack_channel,omitempty"`
+	SlackToken   string   `json:"slack_token,omitempty"`
 	Events       []string `json:"events"`
 	OnlyFailures bool     `json:"only_failures"`
 	Enabled      *bool    `json:"enabled,omitempty"`

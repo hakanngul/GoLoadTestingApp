@@ -1,0 +1,252 @@
+/* Settings > Environments (pages/EnvironmentsPage.tsx, components/EnvironmentDialog.tsx,
+   components/EnvVarDialog.tsx), the environment choice of the run dialog
+   (components/RunStartDialog.tsx) and the {{env.KEY}} chips of the editors
+   (components/EnvUrlChips.tsx). */
+.env-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.env-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.env-opt.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.env-opt.off {
+  color: var(--text-3);
+  background: transparent;
+  cursor: not-allowed;
+}
+.env-opt input {
+  margin: 0;
+}
+.env-opt-note {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+.env-warn {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.env-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+/* ---- the table: one row per key, one column per environment ---- */
+.env-matrix-wrap {
+  overflow-x: auto;
+}
+table.env-matrix {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+}
+.env-matrix th,
+.env-matrix td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  background: var(--surface);
+}
+.env-matrix thead th {
+  background: var(--surface-2);
+  text-align: left;
+  vertical-align: top;
+}
+.env-matrix .env-key-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  min-width: 220px;
+  max-width: 280px;
+  border-right: 1px solid var(--border);
+}
+.env-matrix thead .env-key-col {
+  z-index: 3;
+}
+.env-matrix .env-col {
+  min-width: 240px;
+}
+.env-matrix .env-col-off {
+  opacity: 0.8;
+}
+.env-matrix .env-act-col {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+.env-colhead {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.env-colhead-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.env-colhead-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.env-colhead-sub {
+  font-size: 11px;
+  color: var(--text-3);
+}
+.env-colhead .env-badges {
+  display: flex;
+  margin: 4px 0 0;
+}
+.env-base-warn {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--warn);
+  white-space: normal;
+}
+.env-group-row td {
+  background: var(--surface-2);
+  padding: 8px 10px;
+}
+.env-group {
+  position: sticky;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  max-width: min(100vw - 120px, 760px);
+}
+.env-group-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.env-group-sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.env-empty-row td {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.env-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.env-key-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.env-key-desc {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.env-cell .input {
+  width: 100%;
+  min-width: 0;
+}
+.env-cell .input.changed {
+  border-left: 3px solid var(--accent);
+}
+.env-cell .field-err {
+  margin-top: 2px;
+}
+.env-savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: 0 -2px 10px color-mix(in srgb, var(--text) 10%, transparent);
+}
+.env-savebar-msg {
+  flex: 1 1 240px;
+  font-size: 12.5px;
+}
+.env-savebar-err {
+  color: var(--bad);
+}
+.env-usage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.env-usage code {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+
+/* ---- {{env.KEY}} chips under the URL fields of the editors ---- */
+.env-chips {
+  margin-top: 6px;
+}
+.env-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.env-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.env-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.env-chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.env-try-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}

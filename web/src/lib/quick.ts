@@ -20,6 +20,7 @@ import {
   type KV,
   type ScenarioForm,
 } from './scenario.ts';
+import { t } from '../i18n/index.ts';
 
 export const QUICK_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type QuickMethod = (typeof QUICK_METHODS)[number];
@@ -158,26 +159,39 @@ export function durFromGo(s: string): Dur | null {
   return { value: String(Number(sec.toPrecision(12))), unit: 's' };
 }
 
-/** {{var}} names used in a template, in order of first use. */
+/**
+ * {{var}} names used in a template, in order of first use. {{env.KEY}} is
+ * not one: the environment supplies it, not a CSV column or an extract.
+ */
 export function templateVars(s: string): string[] {
   const out: string[] = [];
-  for (const m of s.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) if (!out.includes(m[1])) out.push(m[1]);
+  for (const m of s.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) if (!/^env\./.test(m[1]) && !out.includes(m[1])) out.push(m[1]);
   return out;
 }
 
+/** A {{env.KEY}} reference standing in for the address (scheme://host[:port]). */
+const ENV_BASE_SRC = String.raw`\{\{\s*env\.[A-Za-z0-9_-]+\s*\}\}`;
+
 /**
- * Splits a full URL into base_url (scheme://host[:port]) and path. When
+ * Splits a full URL into base_url (scheme://host[:port], or {{env.KEY}}, which
+ * the run replaces by the environment's address) and path. When
  * preferBase (the scenario's current base_url, which may carry a path
  * prefix) is a prefix of url it is kept, so editing does not churn YAML.
  */
 export function splitUrl(url: string, preferBase = ''): { base: string; path: string; ok: boolean } {
   const u = url.trim();
   const pb = preferBase.trim().replace(/\/+$/, '');
-  if (pb && /^https?:\/\/[^/?#]+/i.test(pb) && u.startsWith(pb)) {
+  if (pb && (/^https?:\/\/[^/?#]+/i.test(pb) || new RegExp(`^${ENV_BASE_SRC}`).test(pb)) && u.startsWith(pb)) {
     const rest = u.slice(pb.length);
     if (rest === '' || rest.startsWith('/') || rest.startsWith('?')) {
       return { base: preferBase.trim(), path: rest === '' ? '/' : rest.startsWith('?') ? `/${rest}` : rest, ok: true };
     }
+  }
+  const env = new RegExp(`^(${ENV_BASE_SRC})(.*)$`).exec(u);
+  if (env) {
+    // "{{env.api}}v1" is not an address followed by a path.
+    if (env[2] !== '' && !env[2].startsWith('/') && !env[2].startsWith('?')) return { base: u, path: '/', ok: false };
+    return { base: env[1], path: env[2] === '' ? '/' : env[2].startsWith('?') ? `/${env[2]}` : env[2], ok: true };
   }
   const m = /^(https?:\/\/[^/?#\s]+)(.*)$/i.exec(u);
   if (!m) return { base: u, path: '/', ok: false };
@@ -315,20 +329,20 @@ export function formToQuick(f: ScenarioForm): QuickOutcome {
   q.headers = f.target.headers.map((h) => ({ ...h }));
 
   // ----- steps -----
-  if (f.steps.length !== 1) reasons.push(`Has ${f.steps.length} steps (Quick mode edits exactly one request)`);
+  if (f.steps.length !== 1) reasons.push(t('tests:quick.reason.stepCount', { n: f.steps.length }));
   const s = f.steps[0];
   if (s) {
-    if (s.type === 'ws') reasons.push('Uses a WebSocket step');
+    if (s.type === 'ws') reasons.push(t('tests:quick.reason.ws'));
     else {
-      if (!(QUICK_METHODS as readonly string[]).includes(s.method)) reasons.push(`Uses method ${s.method}`);
+      if (!(QUICK_METHODS as readonly string[]).includes(s.method)) reasons.push(t('tests:quick.reason.method', { method: s.method }));
       else q.method = s.method as QuickMethod;
-      if (s.extract.length) reasons.push('The step extracts variables');
-      if (s.think_time.trim()) reasons.push('The step has a think time');
-      if (s.follow_redirects !== undefined) reasons.push('The step sets follow_redirects');
+      if (s.extract.length) reasons.push(t('tests:quick.reason.extract'));
+      if (s.think_time.trim()) reasons.push(t('tests:quick.reason.thinkTime'));
+      if (s.follow_redirects !== undefined) reasons.push(t('tests:quick.reason.followRedirects'));
       const extraHeaders = s.headers.filter((h) => !(isContentTypeJson(h) && s.body.trim() !== ''));
-      if (extraHeaders.length) reasons.push('The step sets its own headers');
-      if (!/^\//.test(s.path)) reasons.push('The step path is not a plain /path');
-      if (s.body.trim() && s.method === 'GET') reasons.push('GET request with a body');
+      if (extraHeaders.length) reasons.push(t('tests:quick.reason.stepHeaders'));
+      if (!/^\//.test(s.path)) reasons.push(t('tests:quick.reason.pathNotPlain'));
+      if (s.body.trim() && s.method === 'GET') reasons.push(t('tests:quick.reason.getBody'));
       q.body = s.body;
       q.url = joinUrl(f.target.base_url, s.path || '/');
       q.stepName = s.name === autoStepName(s.method, s.path) ? '' : s.name;
@@ -336,7 +350,7 @@ export function formToQuick(f: ScenarioForm): QuickOutcome {
       else if (s.assert.length === 1 && s.assert[0].type === 'status' && (s.assert[0].op || 'eq') === 'eq') {
         q.checkStatus = true;
         q.status = s.assert[0].value;
-      } else reasons.push('Has assertions other than one expected status');
+      } else reasons.push(t('tests:quick.reason.assertions'));
     }
   }
 
@@ -350,7 +364,7 @@ export function formToQuick(f: ScenarioForm): QuickOutcome {
     Number(st[0].target) > 0 &&
     (st.length === 2 || Number(st[2].target) === 0) &&
     st.every((x) => Number.isFinite(parseDuration(x.duration)) && parseDuration(x.duration) > 0);
-  if (!shapeOk) reasons.push('Load stages are not a ramp-up → hold → optional ramp-down to 0');
+  if (!shapeOk) reasons.push(t('tests:quick.reason.loadShape'));
   else {
     q.target = st[0].target.trim();
     q.rampUp = durFromGo(st[0].duration) ?? q.rampUp;
@@ -363,60 +377,65 @@ export function formToQuick(f: ScenarioForm): QuickOutcome {
   q.checkP95 = false;
   q.checkErrors = false;
   const seen = new Set<string>();
-  for (const t of f.thresholds) {
-    if (seen.has(t.metric)) {
-      reasons.push(`Threshold ${t.metric} appears more than once`);
+  for (const th of f.thresholds) {
+    if (seen.has(th.metric)) {
+      reasons.push(t('tests:quick.reason.thresholdDup', { metric: th.metric }));
       continue;
     }
-    seen.add(t.metric);
-    if (t.metric === 'latency.p95' && t.op === 'lt') {
+    seen.add(th.metric);
+    if (th.metric === 'latency.p95' && th.op === 'lt') {
       q.checkP95 = true;
-      q.p95Ms = t.value;
-    } else if (t.metric === 'error_rate' && t.op === 'lt') {
+      q.p95Ms = th.value;
+    } else if (th.metric === 'error_rate' && th.op === 'lt') {
       q.checkErrors = true;
-      q.errorPct = pctFromFraction(t.value);
-    } else reasons.push(`Threshold ${t.metric} ${OP_SYMBOL[t.op] ?? t.op} ${t.value} (only p95 < and error rate < fit)`);
+      q.errorPct = pctFromFraction(th.value);
+    } else {
+      reasons.push(t('tests:quick.reason.thresholdOther', { metric: th.metric, op: OP_SYMBOL[th.op] ?? th.op, value: th.value }));
+    }
   }
 
-  if (f.regression.length) reasons.push('Has regression rules (baseline comparison)');
+  if (f.regression.length) reasons.push(t('tests:quick.reason.regression'));
 
   // ----- auth + data -----
   const a = f.auth;
   let dataUsed = false;
-  if (a.type === 'basic') reasons.push('Uses basic authentication');
+  if (a.type === 'basic') reasons.push(t('tests:quick.reason.basicAuth'));
+  else if (a.type === 'profile') reasons.push(t('tests:quick.reason.profileAuth'));
   else if (a.type !== 'none') {
-    if (a.header.trim() && a.header.trim().toLowerCase() !== 'authorization') reasons.push(`Auth header is ${a.header}`);
-    if (!a.inject) reasons.push('Auth header injection is turned off');
+    if (a.header.trim() && a.header.trim().toLowerCase() !== 'authorization') {
+      reasons.push(t('tests:quick.reason.authHeader', { header: a.header }));
+    }
+    if (!a.inject) reasons.push(t('tests:quick.reason.injectOff'));
   }
   if (a.type === 'bearer') {
-    if (a.value.trim()) reasons.push('Custom auth header value');
+    if (a.value.trim()) reasons.push(t('tests:quick.reason.customAuthValue'));
     q.auth.type = 'bearer';
     q.auth.token = a.token;
   } else if (a.type === 'login') {
     q.auth.type = 'login';
-    if (a.value.trim() && a.value.trim() !== 'Bearer {{token}}') reasons.push('Custom auth header value');
+    if (a.value.trim() && a.value.trim() !== 'Bearer {{token}}') reasons.push(t('tests:quick.reason.customAuthValue'));
     const l = a.login;
-    if (l.method !== 'POST' && l.method !== 'PUT') reasons.push(`Login uses method ${l.method}`);
+    if (l.method !== 'POST' && l.method !== 'PUT') reasons.push(t('tests:quick.reason.loginMethod', { method: l.method }));
     else q.auth.loginMethod = l.method;
     q.auth.loginPath = l.path;
     q.auth.scope = a.scope === 'shared' ? 'shared' : 'per_user';
     if (a.refresh.trim()) {
       const d = durFromGo(a.refresh);
       if (d) q.auth.refresh = d;
-      else reasons.push('Login refresh is not a valid duration');
+      else reasons.push(t('tests:quick.reason.refreshInvalid'));
     }
     if (l.extract.length !== 1 || l.extract[0].var !== 'token' || l.extract[0].from !== 'json')
-      reasons.push('Login extracts something other than one JSON "token"');
+      reasons.push(t('tests:quick.reason.loginExtract'));
     else q.auth.tokenPath = l.extract[0].expr;
-    if (l.assert.length) reasons.push('Login has assertions');
-    if (l.think_time.trim()) reasons.push('Login has a think time');
+    if (l.assert.length) reasons.push(t('tests:quick.reason.loginAssert'));
+    if (l.think_time.trim()) reasons.push(t('tests:quick.reason.loginThinkTime'));
     if (l.headers.some((h) => !isContentTypeJson(h)) || l.headers.length !== 1)
-      reasons.push('Login headers are not just Content-Type: application/json');
+      reasons.push(t('tests:quick.reason.loginHeaders'));
     const vars = templateVars(l.body);
     if (vars.length) {
       q.auth.credMode = 'csv';
       q.auth.bodyTemplate = l.body;
-      if (!f.data.enabled) reasons.push('Login body uses {{variables}} without a CSV data file');
+      if (!f.data.enabled) reasons.push(t('tests:quick.reason.loginVarsNoCsv', { vars: '{{variables}}' }));
       else {
         dataUsed = true;
         q.auth.csvFile = f.data.file;
@@ -430,12 +449,12 @@ export function formToQuick(f: ScenarioForm): QuickOutcome {
         // Some other literal body: keep it as a template (no CSV needed).
         q.auth.credMode = 'csv';
         q.auth.bodyTemplate = l.body;
-        reasons.push('Login body is not a username/password JSON object');
-      } else reasons.push('Login request has no body');
+        reasons.push(t('tests:quick.reason.loginBodyNotCreds'));
+      } else reasons.push(t('tests:quick.reason.loginNoBody'));
     }
   }
-  if (f.data.enabled && !dataUsed) reasons.push('Uses a CSV data file outside the login request');
-  if (f.data.enabled && f.data.mode !== 'sequential') reasons.push(`Data mode is ${f.data.mode} (Quick mode uses sequential)`);
+  if (f.data.enabled && !dataUsed) reasons.push(t('tests:quick.reason.csvOutsideLogin'));
+  if (f.data.enabled && f.data.mode !== 'sequential') reasons.push(t('tests:quick.reason.dataMode', { mode: f.data.mode }));
 
   return reasons.length ? { quick: null, reasons } : { quick: q, reasons };
 }
@@ -457,9 +476,9 @@ function fixedCreds(body: string): Pick<QuickAuth, 'userField' | 'passField' | '
 /** Problems the Quick form shows inline (the backend validates the rest). */
 export function quickIssues(q: QuickForm): Partial<Record<'url' | 'target' | 'body' | 'loginBody' | 'csv' | 'loginPath', string>> {
   const out: Partial<Record<'url' | 'target' | 'body' | 'loginBody' | 'csv' | 'loginPath', string>> = {};
-  if (q.url.trim() && !splitUrl(q.url).ok) out.url = 'Enter a full URL starting with http:// or https://';
-  const t = Number(q.target);
-  if (!(Number.isFinite(t) && t > 0 && Number.isInteger(t))) out.target = 'Enter a whole number greater than 0';
+  if (q.url.trim() && !splitUrl(q.url).ok) out.url = t('tests:quick.issue.url');
+  const n = Number(q.target);
+  if (!(Number.isFinite(n) && n > 0 && Number.isInteger(n))) out.target = t('tests:quick.issue.target');
   const jsonProblem = (s: string) => {
     if (!s.trim()) return undefined;
     try {
@@ -467,16 +486,16 @@ export function quickIssues(q: QuickForm): Partial<Record<'url' | 'target' | 'bo
       JSON.parse(s.replace(/\{\{\s*[\w.-]+\s*\}\}/g, '0'));
       return undefined;
     } catch {
-      return 'Not valid JSON';
+      return t('tests:quick.issue.notJson');
     }
   };
   if (q.method !== 'GET') out.body = jsonProblem(q.body);
   if (q.auth.type === 'login') {
     if (q.auth.credMode === 'csv') {
       out.loginBody = jsonProblem(q.auth.bodyTemplate);
-      if (templateVars(q.auth.bodyTemplate).length && !q.auth.csvFile.trim()) out.csv = 'A CSV file name is required';
+      if (templateVars(q.auth.bodyTemplate).length && !q.auth.csvFile.trim()) out.csv = t('tests:quick.issue.csv');
     }
-    if (!q.auth.loginPath.trim()) out.loginPath = 'Enter the login path, e.g. /api/login';
+    if (!q.auth.loginPath.trim()) out.loginPath = t('tests:quick.issue.loginPath');
   }
   for (const k of Object.keys(out) as (keyof typeof out)[]) if (!out[k]) delete out[k];
   return out;

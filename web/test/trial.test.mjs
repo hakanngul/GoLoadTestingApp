@@ -22,19 +22,19 @@ const step = (o) => ({
 
 test('applyFix base_url updates the form and the YAML', () => {
   const f = defaultForm();
-  const next = applyFix(f, { kind: 'base_url', step: -1, value: 'https://www.stageletsbet.de', label: '' });
-  assert.equal(next.target.base_url, 'https://www.stageletsbet.de');
+  const next = applyFix(f, { kind: 'base_url', step: -1, value: 'https://www.stage.example.com', label: '' });
+  assert.equal(next.target.base_url, 'https://www.stage.example.com');
   assert.equal(f.target.base_url, 'https://api.example.test', 'input is not mutated');
-  assert.match(formToYaml(next), /base_url: https:\/\/www\.stageletsbet\.de/);
+  assert.match(formToYaml(next), /base_url: https:\/\/www\.stage\.example\.com/);
   assert.equal(applyFix(f, { kind: 'base_url', step: -1, value: 'not a url', label: '' }), null);
 });
 
 test('applyFix base_url keeps Quick mode in sync', () => {
-  const q = { ...defaultQuick(), url: 'https://stageletsbet.de/' };
+  const q = { ...defaultQuick(), url: 'https://stage.example.com/' };
   const f = quickToForm(q);
-  const next = applyFix(f, { kind: 'base_url', step: -1, value: 'https://www.stageletsbet.de', label: '' });
+  const next = applyFix(f, { kind: 'base_url', step: -1, value: 'https://www.stage.example.com', label: '' });
   const nq = formToQuick(next).quick;
-  assert.equal(nq.url, 'https://www.stageletsbet.de/');
+  assert.equal(nq.url, 'https://www.stage.example.com/');
 });
 
 test('applyFix step_path for a step and for the login request', () => {

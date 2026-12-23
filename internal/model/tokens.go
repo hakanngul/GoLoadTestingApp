@@ -53,6 +53,14 @@ type APIToken struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	// OwnerID is the user who created the token ("" = master token or an
+	// admin API token). Deleting the user deletes its tokens.
+	OwnerID string `json:"owner_id,omitempty"`
+	// OwnerEmail is the owner's email (read-only, filled by the store).
+	OwnerEmail string `json:"owner_email,omitempty"`
+	// OwnerRole is the owner's current role (filled by the store, never
+	// serialised): a token never grants more than its owner's role.
+	OwnerRole UserRole `json:"-"`
 }
 
 // CreateTokenRequest is the body of POST /api/tokens.
@@ -71,20 +79,37 @@ type CreateTokenResponse struct {
 
 // Identity is who a request is authenticated as (GET /api/me).
 type Identity struct {
-	// Kind is "none" (auth disabled), "master" or "token".
+	// Kind is "none" (auth disabled), "master", "token" or "user".
 	Kind  string     `json:"kind"`
-	Name  string     `json:"name"`
+	Name  string     `json:"name"` // token name, or the user's email
 	Scope TokenScope `json:"scope"`
+	// User is the signed-in account (Kind "user" only).
+	User *User `json:"user,omitempty"`
+	// OwnerID is set for Kind "token" when the token belongs to a user.
+	OwnerID string `json:"owner_id,omitempty"`
+	// sessionHash is the hash of the session secret (Kind "user"), used by
+	// sign-out and password changes; never serialised.
+	sessionHash string
 }
 
+// WithSessionHash returns i carrying the session hash (set by the API
+// auth middleware).
+func (i Identity) WithSessionHash(h string) Identity { i.sessionHash = h; return i }
+
+// SessionHash returns the hash set by WithSessionHash.
+func (i Identity) SessionHash() string { return i.sessionHash }
+
 // StartedBy is the Run.StartedBy value for the identity: "admin" for the
-// master token, "token:<name>" for an API token, "" when auth is disabled.
+// master token, "token:<name>" for an API token, "user:<email>" for a
+// signed-in user, "" when auth is disabled.
 func (i Identity) StartedBy() string {
 	switch i.Kind {
 	case "master":
 		return "admin"
 	case "token":
 		return "token:" + i.Name
+	case "user":
+		return "user:" + i.Name
 	}
 	return ""
 }

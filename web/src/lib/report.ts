@@ -10,6 +10,8 @@ import type {
   Window,
   WindowKind,
 } from '../api/types';
+import { t } from '../i18n/index.ts';
+import { dateLocale, getLang, localDecimal } from '../i18n/lang.ts';
 import { fmtMs, fmtPct, fmtRps } from './format.ts';
 
 // =====================================================================
@@ -19,7 +21,17 @@ import { fmtMs, fmtPct, fmtRps } from './format.ts';
 /** A window as requested by the UI (custom ranges in whole seconds). */
 export type WindowSel = { kind: 'steady' | 'full' } | { kind: 'custom'; from: number; to: number };
 
-export const DEFAULT_WINDOW: WindowSel = { kind: 'steady' };
+/**
+ * The window every view starts with: the whole run. The stored run summary,
+ * thresholds and regression rules are all evaluated over the whole run, so
+ * the default view matches them. "steady" is an explicit option.
+ */
+export const DEFAULT_WINDOW: WindowSel = { kind: 'full' };
+
+/** True when `w` is the default window (the whole run), so it needs no URL param. */
+export function isDefaultWindow(w: WindowSel): boolean {
+  return w.kind === DEFAULT_WINDOW.kind;
+}
 
 /** Query parameters for `?window=` (+ `from`/`to` for custom). */
 export function windowParams(w: WindowSel): URLSearchParams {
@@ -32,16 +44,17 @@ export function windowParams(w: WindowSel): URLSearchParams {
   return q;
 }
 
-/** Reads a window from URL params; anything invalid falls back to steady. */
+/** Reads a window from URL params; anything missing or invalid falls back to DEFAULT_WINDOW (the whole run). */
 export function parseWindow(params: URLSearchParams): WindowSel {
   const k = params.get('window');
   if (k === 'full') return { kind: 'full' };
+  if (k === 'steady') return { kind: 'steady' };
   if (k === 'custom') {
     const from = Number(params.get('from'));
     const to = Number(params.get('to'));
     if (Number.isFinite(from) && Number.isFinite(to) && to > from && from >= 0) return { kind: 'custom', from, to };
   }
-  return { kind: 'steady' };
+  return DEFAULT_WINDOW;
 }
 
 /** Normalises a dragged range (any order) to a custom window, or null if too short. */
@@ -62,10 +75,17 @@ export function fmtOffset(s: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
+/** Display names of the window kinds (read at use time, so they follow the language). */
 export const WINDOW_KIND_LABEL: Record<WindowKind, string> = {
-  steady: 'Steady state',
-  full: 'Full run',
-  custom: 'Custom',
+  get steady() {
+    return t('reports:windowKind.steady');
+  },
+  get full() {
+    return t('reports:windowKind.full');
+  },
+  get custom() {
+    return t('reports:windowKind.custom');
+  },
 };
 
 function hasRange(w: WindowSel | Window): w is Window | Extract<WindowSel, { kind: 'custom' }> {
@@ -80,11 +100,12 @@ export function windowRange(w: WindowSel | Window): string {
 /**
  * Human label of a window: "Steady state · 0:30–2:30", "Full run · 0:00–3:00",
  * "Window 0:20–1:10". Range parts appear when known (resolved Window).
+ * `lng` forces a language (the CSV export stays English).
  */
-export function windowLabel(w: WindowSel | Window): string {
+export function windowLabel(w: WindowSel | Window, lng?: string): string {
   const r = windowRange(w);
-  if (w.kind === 'custom') return r ? `Window ${r}` : 'Custom window';
-  const base = WINDOW_KIND_LABEL[w.kind] ?? w.kind;
+  if (w.kind === 'custom') return r ? t('reports:window.range', { range: r, lng }) : t('reports:window.custom', { lng });
+  const base = (w.kind in WINDOW_KIND_LABEL ? t(`reports:windowKind.${w.kind}`, { lng }) : undefined) ?? w.kind;
   return r ? `${base} · ${r}` : base;
 }
 
@@ -112,10 +133,34 @@ const INFO: Record<string, MetricInfo> = {
   p90_ms: { key: 'p90_ms', label: 'p90', lowerIsBetter: true, absolute: false, fmt: fmtMs },
   p95_ms: { key: 'p95_ms', label: 'p95', lowerIsBetter: true, absolute: false, fmt: fmtMs },
   p99_ms: { key: 'p99_ms', label: 'p99', lowerIsBetter: true, absolute: false, fmt: fmtMs },
-  max_ms: { key: 'max_ms', label: 'Max', lowerIsBetter: true, absolute: false, fmt: fmtMs },
-  mean_ms: { key: 'mean_ms', label: 'Mean', lowerIsBetter: true, absolute: false, fmt: fmtMs },
+  max_ms: {
+    key: 'max_ms',
+    get label() {
+      return t('reports:metric.max');
+    },
+    lowerIsBetter: true,
+    absolute: false,
+    fmt: fmtMs,
+  },
+  mean_ms: {
+    key: 'mean_ms',
+    get label() {
+      return t('reports:metric.mean');
+    },
+    lowerIsBetter: true,
+    absolute: false,
+    fmt: fmtMs,
+  },
   rps: { key: 'rps', label: 'RPS', lowerIsBetter: false, absolute: false, fmt: fmtRps },
-  error_rate: { key: 'error_rate', label: 'Error rate', lowerIsBetter: true, absolute: true, fmt: (v) => fmtPct(v) },
+  error_rate: {
+    key: 'error_rate',
+    get label() {
+      return t('reports:metric.errorRate');
+    },
+    lowerIsBetter: true,
+    absolute: true,
+    fmt: (v) => fmtPct(v),
+  },
 };
 
 /** Display order of the compared metrics. */
@@ -139,11 +184,11 @@ export function fmtDelta(d: Pick<MetricDelta, 'metric' | 'delta'>): string {
   const sign = v > 0 ? '+' : v < 0 ? MINUS : '±';
   if (metricInfo(d.metric).absolute) {
     const txt = Math.abs(v * 100).toFixed(2);
-    return `${txt === '0.00' ? '±' : sign}${txt} pp`;
+    return `${txt === '0.00' ? '±' : sign}${localDecimal(txt)} pp`;
   }
   const p = Math.abs(v * 100);
   const txt = p >= 10 ? p.toFixed(0) : p >= 0.05 ? p.toFixed(1) : '0';
-  return `${txt === '0' ? '±' : sign}${txt}%`;
+  return `${txt === '0' ? '±' : sign}${t('reports:fmt.pct', { value: localDecimal(txt) })}`;
 }
 
 /**
@@ -244,13 +289,13 @@ export function overallVerdict(c: Comparison | undefined | null): OverallVerdict
 export function verdictLabel(v: Verdict | string): string {
   switch (v) {
     case 'better':
-      return 'Better';
+      return t('reports:verdict.better');
     case 'worse':
-      return 'Worse';
+      return t('reports:verdict.worse');
     case 'same':
-      return 'Same';
+      return t('reports:verdict.same');
     default:
-      return 'n/a';
+      return t('reports:verdict.na');
   }
 }
 
@@ -305,11 +350,11 @@ export function parseTolerance(s: string): number | null {
 
 /** "Nov 3" / "Nov 3, 14:05" in UTC-agnostic local time. */
 export function fmtShortDate(iso: string, withTime = false): string {
-  const t = new Date(iso);
-  if (Number.isNaN(t.getTime())) return '—';
-  const d = t.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const d = date.toLocaleDateString(getLang() === 'tr' ? 'tr-TR' : 'en-US', { month: 'short', day: 'numeric' });
   if (!withTime) return d;
-  return `${d}, ${t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+  return `${d}, ${date.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 /** A run's display name: its label, else its start date and time. */
@@ -348,7 +393,7 @@ export function compareCsv(result: CompareResult): string {
   });
   const rows: unknown[][] = [
     ['', 'run_id', ...runs.flatMap((r, i) => (i === 0 ? [r.run.id] : [r.run.id, '', '']))],
-    ['', 'window', ...runs.flatMap((r, i) => (i === 0 ? [windowLabel(r.window)] : [windowLabel(r.window), '', '']))],
+    ['', 'window', ...runs.flatMap((r, i) => (i === 0 ? [windowLabel(r.window, 'en')] : [windowLabel(r.window, 'en'), '', '']))],
     ['', 'requests', ...runs.flatMap((r, i) => (i === 0 ? [r.summary.requests] : [r.summary.requests, '', '']))],
   ];
   for (const m of METRIC_ORDER) {

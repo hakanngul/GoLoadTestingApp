@@ -52,7 +52,7 @@ COPY --from=build /out/goloadtest /usr/local/bin/goloadtest
 COPY --from=build --chown=65532:65532 /out/data /data
 USER nonroot:nonroot
 # Default store: SQLite in /data (mount a volume there to keep it).
-# Override with -db / GOLOAD_DB (e.g. a postgres:// DSN, or "memory").
+# Override with -db / GOLOAD_DB (e.g. "memory").
 ENV GOLOAD_DB=sqlite:/data/goload.db
 WORKDIR /data
 # 8080: REST API + UI, 9090: gRPC for workers.

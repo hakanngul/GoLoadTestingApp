@@ -44,6 +44,10 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "invalid scenario:\n%v\n", err)
 		return exitUsage
 	}
+	if raw, rerr := os.ReadFile(fs.Arg(0)); rerr == nil && scenario.UsesEnv(raw) {
+		fmt.Fprintln(stderr, "run: the scenario uses {{env.…}} values, which come from a GoLoad server's environments; save it on a server and use 'goloadtest remote run' (or replace the values)")
+		return exitUsage
+	}
 
 	var feeder data.Feeder = data.None{}
 	if sc.Data != nil {
@@ -64,8 +68,9 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	col := metrics.NewCollector(start)
 	groups := metrics.NewErrorGrouper(0, nil)
 	eng := engine.New(sc.Load, engine.Options{
-		Executor: exec,
-		Feeder:   feeder,
+		Executor:    exec,
+		StartSpread: sc.ThinkSpread(),
+		Feeder:      feeder,
 		Sink: func(r protocol.Result) {
 			col.Record(r)
 			if r.Err != nil {

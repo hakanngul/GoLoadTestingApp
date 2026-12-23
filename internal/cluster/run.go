@@ -91,6 +91,8 @@ type remoteRun struct {
 	droppedQ   int64
 	droppedErr int64
 	result     Result
+
+	auth *runAuth // nil unless the scenario uses an auth profile
 }
 
 var (

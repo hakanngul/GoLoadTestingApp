@@ -22,6 +22,7 @@ message WorkerMessage {
     MetricReport metric = 3;
     ErrorSamples errors = 4;
     RunFinished finished = 5;
+    AuthExpired auth_expired = 6;
   }
 }
 
@@ -94,6 +95,7 @@ message MasterMessage {
   oneof msg {
     StartRun start = 1;
     StopRun stop = 2;
+    AuthUpdate auth_update = 3;
   }
 }
 
@@ -105,6 +107,36 @@ message StartRun {
   int32 worker_count = 5;
   int64 start_at_unix_nano = 6;    // synchronized start
   int32 max_error_samples = 7;
+  // Shared login of the scenario's auth profile (auth.profile), obtained
+  // by the master. Workers never log in themselves.
+  AuthGrant auth = 8;
+}
+
+// AuthGrant is one login of an auth profile.
+message AuthGrant {
+  map<string, string> vars = 1;          // extracted + secret variables
+  repeated AuthCookieSet cookies = 2;    // cookies the login set
+  string account = 3;                    // username (informational)
+  int64 version = 4;                     // increases with every login
+  int64 obtained_unix_nano = 5;
+}
+
+message AuthCookieSet {
+  string url = 1;                        // URL the cookies were set for
+  repeated string set_cookie = 2;        // Set-Cookie header values
+}
+
+// Worker -> master: a step answered 401 with grant `version`; the master
+// logs in once more and sends AuthUpdate to every worker of the run.
+message AuthExpired {
+  string run_id = 1;
+  int64 version = 2;
+}
+
+// Master -> worker: a new login for the run.
+message AuthUpdate {
+  string run_id = 1;
+  AuthGrant grant = 2;
 }
 
 message StopRun {

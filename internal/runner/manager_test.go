@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hakanngul/GoLoadTestingApp/internal/environ"
 	"github.com/hakanngul/GoLoadTestingApp/internal/metrics"
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
 )
@@ -188,6 +189,23 @@ func TestHappyPathPassed(t *testing.T) {
 	var snap metrics.Snapshot
 	if err := snap.UnmarshalBinary(snaps[0]); err != nil {
 		t.Fatalf("decode snapshot: %v", err)
+	}
+	// Every point carries the interval's p90 (from its own snapshot),
+	// ordered between p50 and p95.
+	for i, p := range points {
+		var s metrics.Snapshot
+		if err := s.UnmarshalBinary(snaps[i]); err != nil {
+			t.Fatalf("decode snapshot %d: %v", i, err)
+		}
+		if p.Requests == 0 {
+			continue
+		}
+		if want := ms(metrics.Summarize(&s).P90); p.P90Ms != want || p.P90Ms <= 0 {
+			t.Fatalf("point %d P90Ms = %v, want %v (>0)", i, p.P90Ms, want)
+		}
+		if p.P50Ms > p.P90Ms || p.P90Ms > p.P95Ms {
+			t.Fatalf("point %d p50/p90/p95 = %v/%v/%v, want ordered", i, p.P50Ms, p.P90Ms, p.P95Ms)
+		}
 	}
 	if len(m.Active()) != 0 {
 		t.Fatalf("Active after finish = %v", m.Active())
@@ -787,5 +805,271 @@ func TestRegressionNoBaselineWarns(t *testing.T) {
 	fin2 := waitFinished(t, st2, run2.ID, 10*time.Second)
 	if fin2.Status != model.RunPassed || !hasWarning(fin2, "baseline run has no summary") {
 		t.Fatalf("status %s warnings %v", fin2.Status, fin2.Warnings)
+	}
+}
+
+// --- stress runs -----------------------------------------------------------
+
+// stressYAML is a closed-model scenario shaped like a stress override: one
+// second at 1 VU, then a rise to ceiling over window.
+func stressYAML(baseURL string, window string, ceiling int) string {
+	return fmt.Sprintf(`name: stress
+target:
+  base_url: %s
+  timeout: 2s
+load:
+  model: closed
+  stages:
+    - {duration: 1s, target: 1}
+    - {duration: %s, target: %d}
+steps:
+  - name: home
+    path: /
+`, baseURL, window, ceiling)
+}
+
+func stressLoad(users int, windowMs float64, spec *model.StressSpec) *model.LoadOverride {
+	return &model.LoadOverride{Mode: model.LoadStress, Users: users, From: 1, WindowMs: windowMs, Stress: spec}
+}
+
+// TestStressFindsTheBreakpoint runs against a server that answers 503 when
+// more than 15 requests are in flight and expects the run to end early,
+// finished (not stopped), with the breakpoint in its summary.
+func TestStressFindsTheBreakpoint(t *testing.T) {
+	var inflight atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := inflight.Add(1)
+		defer inflight.Add(-1)
+		time.Sleep(20 * time.Millisecond)
+		if n > 15 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	t.Cleanup(srv.Close)
+
+	st := newFakeStore()
+	m := newManager(t, st, nil)
+	run, err := m.Start(context.Background(), testFor(stressYAML(srv.URL, "30s", 80)), model.StartRunRequest{
+		Load: stressLoad(80, 30000, &model.StressSpec{WarmupS: 2, SustainS: 3}),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	got := waitFinished(t, st, run.ID, 40*time.Second)
+	if got.Status != model.RunPassed {
+		t.Fatalf("status = %s (error %q), want passed", got.Status, got.Error)
+	}
+	if took := got.FinishedAt.Sub(got.StartedAt); took > 25*time.Second {
+		t.Fatalf("run took %s: it did not stop at the break (window 30s)", took)
+	}
+	if got.Summary == nil || got.Summary.Breakpoint == nil {
+		t.Fatalf("no breakpoint in summary: %+v", got.Summary)
+	}
+	b := got.Summary.Breakpoint
+	if b.Verdict != model.BreakBroke || b.Reason != "errors" || b.Unit != "vus" {
+		t.Fatalf("breakpoint = %+v", b)
+	}
+	if b.Level < 8 || b.Level > 45 {
+		t.Fatalf("breakpoint level = %.0f VUs, want around 15", b.Level)
+	}
+	t.Logf("breakpoint: %+v", b)
+	if b.PeakRPS <= 0 || b.Ceiling != 80 {
+		t.Fatalf("breakpoint = %+v", b)
+	}
+}
+
+// TestStressNotReached: a healthy target runs the whole window.
+func TestStressNotReached(t *testing.T) {
+	srv := target(t, 200)
+	st := newFakeStore()
+	m := newManager(t, st, nil)
+	run, err := m.Start(context.Background(), testFor(stressYAML(srv.URL, "10s", 5)), model.StartRunRequest{
+		Load: stressLoad(5, 10000, &model.StressSpec{WarmupS: 1, SustainS: 2}),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	got := waitFinished(t, st, run.ID, 30*time.Second)
+	if got.Status != model.RunPassed {
+		t.Fatalf("status = %s (error %q)", got.Status, got.Error)
+	}
+	b := got.Summary.Breakpoint
+	if b == nil || b.Verdict != model.BreakNotReached || b.Level < 1 {
+		t.Fatalf("breakpoint = %+v", b)
+	}
+}
+
+// TestStressStopByHandAndThresholds: Stop ends a stress run as stopped with
+// verdict stopped; a failing threshold never fails a stress run.
+func TestStressStopByHandAndThresholds(t *testing.T) {
+	srv := target(t, 200)
+	st := newFakeStore()
+	m := newManager(t, st, nil)
+	y := stressYAML(srv.URL, "60s", 5) + "thresholds:\n  - {metric: error_rate, op: lt, value: 0}\n"
+	run, err := m.Start(context.Background(), testFor(y), model.StartRunRequest{
+		Load: stressLoad(5, 60000, nil),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitMetrics(t, st, run.ID, 2, 10*time.Second)
+	if err := m.Stop(run.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	got := waitFinished(t, st, run.ID, 15*time.Second)
+	if got.Status != model.RunStopped {
+		t.Fatalf("status = %s, want stopped", got.Status)
+	}
+	if b := got.Summary.Breakpoint; b == nil || b.Verdict != model.BreakStopped {
+		t.Fatalf("breakpoint = %+v", got.Summary.Breakpoint)
+	}
+	if !hasWarning(got, "thresholds are reported only") {
+		t.Fatalf("warnings = %v", got.Warnings)
+	}
+}
+
+// TestStressThresholdsDoNotFailARun: the same threshold on a run that ends
+// by itself leaves the status passed.
+func TestStressThresholdsDoNotFailARun(t *testing.T) {
+	srv := target(t, 200)
+	st := newFakeStore()
+	m := newManager(t, st, nil)
+	y := stressYAML(srv.URL, "10s", 3) + "thresholds:\n  - {metric: error_rate, op: lt, value: 0}\n"
+	run, err := m.Start(context.Background(), testFor(y), model.StartRunRequest{
+		Load: stressLoad(3, 10000, &model.StressSpec{WarmupS: 1, SustainS: 2}),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	got := waitFinished(t, st, run.ID, 30*time.Second)
+	if got.Status != model.RunPassed {
+		t.Fatalf("status = %s, want passed despite the failing threshold", got.Status)
+	}
+	if len(got.Thresholds) != 1 || got.Thresholds[0].Passed {
+		t.Fatalf("threshold results = %+v", got.Thresholds)
+	}
+}
+
+// --- environments ----------------------------------------------------------
+
+// A run in another environment sends the test's requests to that
+// environment's address and records the environment; the base environment
+// runs the test as written; unknown or unmapped environments are refused.
+func TestStartInEnvironment(t *testing.T) {
+	var stageHits, devHits atomic.Int64
+	stage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { stageHits.Add(1) }))
+	dev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { devHits.Add(1) }))
+	t.Cleanup(stage.Close)
+	t.Cleanup(dev.Close)
+	cfg := model.EnvironmentConfig{Version: model.EnvironmentConfigVersion, Default: "stage",
+		Variables: []model.EnvVar{{Key: "api", Type: model.EnvVarURL}},
+		Environments: []model.Environment{
+			{Name: "stage", Enabled: true, Base: true, Values: map[string]string{"api": stage.URL}},
+			{Name: "dev", Enabled: true, Values: map[string]string{"api": dev.URL}},
+			{Name: "empty", Enabled: true},
+			{Name: "off", Enabled: false},
+		}}
+	if d := environ.Validate(&cfg); len(d) > 0 {
+		t.Fatal(d)
+	}
+	cfg = environ.Derive(cfg)
+	st := newFakeStore()
+	m := newManager(t, st, func(o *Options) {
+		o.Environments = func(context.Context) (model.EnvironmentConfig, error) { return cfg, nil }
+	})
+	y := scenarioYAML(stage.URL, "300ms", 20, "/", "")
+
+	run, err := m.Start(context.Background(), testFor(y), model.StartRunRequest{Environment: "dev"})
+	if err != nil {
+		t.Fatalf("Start dev: %v", err)
+	}
+	got := waitFinished(t, st, run.ID, 10*time.Second)
+	if got.Environment != "dev" || !strings.Contains(got.YAML, dev.URL) || strings.Contains(got.YAML, stage.URL) {
+		t.Fatalf("run = env %q, yaml:\n%s", got.Environment, got.YAML)
+	}
+	if devHits.Load() == 0 || stageHits.Load() != 0 {
+		t.Fatalf("hits: dev %d, stage %d; want all on dev", devHits.Load(), stageHits.Load())
+	}
+
+	// No name: the default (base) environment, test as written.
+	run, err = m.Start(context.Background(), testFor(y), model.StartRunRequest{})
+	if err != nil {
+		t.Fatalf("Start default: %v", err)
+	}
+	got = waitFinished(t, st, run.ID, 10*time.Second)
+	if got.Environment != "stage" || got.YAML != y || stageHits.Load() == 0 {
+		t.Fatalf("default run = env %q, stage hits %d", got.Environment, stageHits.Load())
+	}
+
+	for name, want := range map[string]string{
+		"nope":  "unknown environment",
+		"empty": "is not an address of this environment",
+		"off":   "disabled",
+	} {
+		_, err := m.Start(context.Background(), testFor(y), model.StartRunRequest{Environment: name})
+		var ve *ValidationError
+		if !errors.As(err, &ve) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "environment "+name) {
+			t.Errorf("%s: err = %v, want a validation error with %q", name, err, want)
+		}
+	}
+}
+
+// Without an environment configuration a named environment is refused and
+// a run without one runs as written.
+func TestStartWithoutEnvironments(t *testing.T) {
+	srv := target(t, 200)
+	st := newFakeStore()
+	m := newManager(t, st, nil)
+	y := scenarioYAML(srv.URL, "200ms", 5, "/", "")
+	if _, err := m.Start(context.Background(), testFor(y), model.StartRunRequest{Environment: "dev"}); err == nil {
+		t.Fatal("a named environment was accepted without a configuration")
+	}
+	run, err := m.Start(context.Background(), testFor(y), model.StartRunRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := waitFinished(t, st, run.ID, 10*time.Second); got.Environment != "" {
+		t.Fatalf("environment = %q", got.Environment)
+	}
+}
+
+// A test written with {{env.KEY}} runs in each environment with that
+// environment's value; a run without environments is refused.
+func TestStartWithEnvKeys(t *testing.T) {
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/games/42" {
+			hits.Add(1)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := model.EnvironmentConfig{Version: model.EnvironmentConfigVersion, Default: "stage",
+		Variables: []model.EnvVar{{Key: "api", Type: model.EnvVarURL}, {Key: "game", Type: model.EnvVarText}},
+		Environments: []model.Environment{
+			{Name: "stage", Enabled: true, Base: true, Values: map[string]string{"api": srv.URL, "game": "42"}},
+		}}
+	if d := environ.Validate(&cfg); len(d) > 0 {
+		t.Fatal(d)
+	}
+	cfg = environ.Derive(cfg)
+	st := newFakeStore()
+	m := newManager(t, st, func(o *Options) {
+		o.Environments = func(context.Context) (model.EnvironmentConfig, error) { return cfg, nil }
+	})
+	y := scenarioYAML("'{{env.api}}'", "300ms", 10, "/games/{{env.game}}", "")
+	run, err := m.Start(context.Background(), testFor(y), model.StartRunRequest{})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	got := waitFinished(t, st, run.ID, 10*time.Second)
+	if got.Status != model.RunPassed || hits.Load() == 0 || strings.Contains(got.YAML, "{{env.") {
+		t.Fatalf("status %s, hits %d, yaml:\n%s", got.Status, hits.Load(), got.YAML)
+	}
+
+	plain := newManager(t, newFakeStore(), nil)
+	if _, err := plain.Start(context.Background(), testFor(y), model.StartRunRequest{}); err == nil || !strings.Contains(err.Error(), "environments are not available") {
+		t.Fatalf("without environments: %v", err)
 	}
 }

@@ -1,15 +1,18 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { ErrorAlert, Icon, Kpi, Loading, StatusBadge } from '../components/ui';
-import { fmtDateTime, fmtMs, fmtPct, fmtRps, fmtSeconds, runDurationS } from '../lib/format';
+import { fmtDateTime, fmtInt, fmtMs, fmtPct, fmtRps, fmtSeconds, runDurationS } from '../lib/format';
+import { trServer } from '../i18n/server.ts';
 import { useAsync, useNow } from '../lib/hooks';
 import { describeLoad } from '../lib/schedule';
 import { formatStartedBy } from '../lib/tokens';
-import { describeMode, isActive, itemDurationS, itemTone, progress } from '../lib/suite';
+import { describeMode, isActive, itemDurationS, itemStatusLabel, itemTone, progress } from '../lib/suite';
 
 /** One suite run: live progress of each test case and its key numbers. */
 export function SuiteRunPage() {
+  const { t } = useTranslation(['suites', 'common']);
   const { id = '' } = useParams();
   const [poll, setPoll] = useState(2000);
   const run = useAsync(
@@ -25,7 +28,7 @@ export function SuiteRunPage() {
   const [stopping, setStopping] = useState(false);
   const [err, setErr] = useState<unknown>(null);
 
-  if (run.error && !run.data) return <ErrorAlert error={run.error} title="Failed to load the suite run" />;
+  if (run.error && !run.data) return <ErrorAlert error={run.error} title={t('suites.run.loadFailed')} />;
   if (!run.data) return <Loading />;
   const r = run.data;
   const active = isActive(r);
@@ -51,34 +54,38 @@ export function SuiteRunPage() {
       <div className="page-head">
         <div>
           <div className="breadcrumb">
-            <Link to="/suites">Test suites</Link> / <Link to={`/suites/${r.suite_id}`}>{r.suite_name}</Link> /
+            <Link to="/suites">{t('suites.list.title')}</Link> / <Link to={`/suites/${r.suite_id}`}>{r.suite_name}</Link> /
           </div>
           <h1 className="row" style={{ gap: 10 }}>
-            Suite run <StatusBadge status={r.status} />
+            {t('suites.run.title')} <StatusBadge status={r.status} />
           </h1>
           <div className="page-sub">
             {fmtDateTime(r.started_at)} · {describeMode(r)}
             {r.label ? ` · ${r.label}` : ''}
-            {r.started_by ? ` · Started by ${formatStartedBy(r.started_by)}` : ''}
+            {r.started_by ? ` · ${t('suites.run.startedBy', { who: formatStartedBy(r.started_by) })}` : ''}
           </div>
         </div>
         <span className="spacer" />
         {active && (
           <button className="btn danger" onClick={stop} disabled={stopping}>
-            <Icon name="stop" size={11} /> {stopping ? 'Stopping…' : 'Stop suite'}
+            <Icon name="stop" size={11} /> {stopping ? t('suites.run.stopping') : t('suites.run.stop')}
           </button>
         )}
       </div>
 
-      <ErrorAlert error={err} title="Could not stop the suite" />
-      {r.error && <div className="alert bad">{r.error}</div>}
+      <ErrorAlert error={err} title={t('suites.run.stopFailed')} />
+      {r.error && <div className="alert bad">{trServer(r.error)}</div>}
 
       <div className="kpis">
-        <Kpi label="Progress" value={`${p.done}/${p.total}`} sub={active ? 'tests finished' : 'tests'} />
-        <Kpi label="Passed" value={p.passed} />
-        <Kpi label="Failed" value={p.failed} tone={p.failed ? 'bad' : undefined} />
-        <Kpi label="Skipped" value={p.skipped} tone={p.skipped ? 'warn' : undefined} />
-        <Kpi label="Duration" value={fmtSeconds(elapsed)} />
+        <Kpi
+          label={t('suites.run.kpiProgress')}
+          value={`${p.done}/${p.total}`}
+          sub={active ? t('suites.run.kpiProgressActive') : t('suites.run.kpiProgressDone')}
+        />
+        <Kpi label={t('suites.run.kpiPassed')} value={p.passed} />
+        <Kpi label={t('suites.run.kpiFailed')} value={p.failed} tone={p.failed ? 'bad' : undefined} />
+        <Kpi label={t('suites.run.kpiSkipped')} value={p.skipped} tone={p.skipped ? 'warn' : undefined} />
+        <Kpi label={t('suites.run.kpiDuration')} value={fmtSeconds(elapsed)} />
       </div>
 
       <div className="card" style={{ marginTop: 16 }}>
@@ -87,13 +94,13 @@ export function SuiteRunPage() {
             <thead>
               <tr>
                 <th>#</th>
-                <th>Test</th>
-                <th>Status</th>
-                <th className="num">Duration</th>
-                <th className="num">Requests</th>
+                <th>{t('suites.run.colTest')}</th>
+                <th>{t('suites.run.colStatus')}</th>
+                <th className="num">{t('suites.run.colDuration')}</th>
+                <th className="num">{t('suites.run.colRequests')}</th>
                 <th className="num">RPS</th>
                 <th className="num">p95</th>
-                <th className="num">Errors</th>
+                <th className="num">{t('suites.run.colErrors')}</th>
                 <th />
               </tr>
             </thead>
@@ -105,28 +112,28 @@ export function SuiteRunPage() {
                   <tr key={i}>
                     <td className="muted">{i + 1}</td>
                     <td className="name-cell">
-                      {it.test_name || <span className="muted">deleted test</span>}
+                      {it.test_name || <span className="muted">{t('suites.deletedTest')}</span>}
                       {it.load && (
                         <div className="sub">
-                          <span className="suite-load-tag" title="Ran with a load override, not the test's saved load">
-                            override: {describeLoad(it.load)}
+                          <span className="suite-load-tag" title={t('suites.run.overrideTitle')}>
+                            {t('suites.run.override', { load: describeLoad(it.load) })}
                           </span>
                         </div>
                       )}
-                      {it.error && <div className="sub bad">{it.error}</div>}
+                      {it.error && <div className="sub bad">{trServer(it.error)}</div>}
                     </td>
                     <td>
-                      <span className={`badge ${itemTone(it.status)}`}>{it.status}</span>
+                      <span className={`badge ${itemTone(it.status)}`}>{itemStatusLabel(it.status)}</span>
                     </td>
                     <td className="num">{d === undefined ? '—' : fmtSeconds(d)}</td>
-                    <td className="num">{sum ? sum.requests.toLocaleString() : '—'}</td>
+                    <td className="num">{sum ? fmtInt(sum.requests) : '—'}</td>
                     <td className="num">{sum ? fmtRps(sum.rps) : '—'}</td>
                     <td className="num">{sum ? fmtMs(sum.p95_ms) : '—'}</td>
                     <td className={`num ${sum && sum.error_rate > 0 ? 'bad' : ''}`}>{sum ? fmtPct(sum.error_rate) : '—'}</td>
                     <td className="actions">
                       {it.run_id && (
                         <Link className="btn sm" to={`/runs/${it.run_id}`}>
-                          {it.status === 'running' || it.status === 'queued' ? 'Live' : 'Report'}
+                          {it.status === 'running' || it.status === 'queued' ? t('suites.run.live') : t('suites.run.report')}
                         </Link>
                       )}
                     </td>
@@ -139,7 +146,7 @@ export function SuiteRunPage() {
       </div>
       {active && (
         <p className="hint" style={{ marginTop: 10 }}>
-          Updates every 2 seconds. Open a test&apos;s live view for per-second charts.
+          {t('suites.run.hint')}
         </p>
       )}
     </>

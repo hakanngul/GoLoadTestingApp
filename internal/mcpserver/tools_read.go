@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/hakanngul/GoLoadTestingApp/internal/authprofile"
 	"net/http"
 	"net/url"
 	"strings"
@@ -426,7 +427,7 @@ func (h *handlers) regRuns(s *mcp.Server) {
 
 type reportIn struct {
 	RunID  string  `json:"run_id" jsonschema:"run id"`
-	Window string  `json:"window,omitempty" jsonschema:"steady (default: without ramp-up and ramp-down) or full; with from_s and to_s the window is custom"`
+	Window string  `json:"window,omitempty" jsonschema:"full (default: whole run) or steady (without ramp-up and ramp-down); with from_s and to_s the window is custom"`
 	FromS  float64 `json:"from_s,omitempty" jsonschema:"custom window start, seconds since run start"`
 	ToS    float64 `json:"to_s,omitempty" jsonschema:"custom window end, seconds since run start"`
 }
@@ -457,28 +458,34 @@ type reportOut struct {
 
 func windowQuery(w string, from, to float64) (url.Values, error) {
 	q := url.Values{}
+	custom := func() {
+		q.Set("window", "custom")
+		q.Set("from", fmt.Sprint(from))
+		q.Set("to", fmt.Sprint(to))
+	}
 	switch strings.ToLower(strings.TrimSpace(w)) {
 	case "", "steady":
-		if from != 0 || to != 0 {
-			q.Set("window", "custom")
-			q.Set("from", fmt.Sprint(from))
-			q.Set("to", fmt.Sprint(to))
+		switch {
+		case from != 0 || to != 0:
+			custom()
+		case strings.TrimSpace(w) == "":
+			q.Set("window", "full") // the default window is the whole run
+		default:
+			q.Set("window", "steady")
 		}
 	case "full":
 		q.Set("window", "full")
 	case "custom":
-		q.Set("window", "custom")
-		q.Set("from", fmt.Sprint(from))
-		q.Set("to", fmt.Sprint(to))
+		custom()
 	default:
-		return nil, fmt.Errorf("window must be steady, full or custom, got %q", w)
+		return nil, fmt.Errorf("window must be full, steady or custom, got %q", w)
 	}
 	return q, nil
 }
 
 type compareIn struct {
 	RunIDs []string `json:"run_ids" jsonschema:"2 to 6 run ids; the first is the reference the others are compared to"`
-	Window string   `json:"window,omitempty" jsonschema:"steady (default) or full"`
+	Window string   `json:"window,omitempty" jsonschema:"full (default: whole run) or steady (without ramp-up and ramp-down)"`
 }
 type CompareRunOut struct {
 	RunID   string      `json:"run_id"`
@@ -494,7 +501,7 @@ type compareOut struct {
 
 func (h *handlers) regReports(s *mcp.Server) {
 	addTool(s, "get_report", "Get a run report",
-		"Analyse a finished run: verdict, summary (requests, rps, error_rate as a fraction, p50/p95/p99 in ms), threshold and regression results, top 5 error groups, the 10 slowest steps by p95, and the comparison with the test's baseline run. Default window is steady (ramp-up and ramp-down excluded).",
+		"Analyse a finished run: verdict, summary (requests, rps, error_rate as a fraction, p50/p95/p99 in ms), threshold and regression results, top 5 error groups, the 10 slowest steps by p95, and the comparison with the test's baseline run. Default window is the whole run (use window=steady to exclude ramp-up and ramp-down).",
 		kindRead, false,
 		func(ctx context.Context, in reportIn) (reportOut, string, error) {
 			id := strings.TrimSpace(in.RunID)
@@ -715,6 +722,23 @@ type ScheduleOut struct {
 	LastRunID  string     `json:"last_run_id,omitempty"`
 	Load       string     `json:"load,omitempty"`
 }
+type listAuthProfilesIn struct{}
+
+type listAuthProfilesOut struct {
+	Profiles []AuthProfileOut `json:"profiles"`
+}
+
+// AuthProfileOut is one auth profile without secrets.
+type AuthProfileOut struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	LoginURL    string   `json:"login_url"`
+	Vars        []string `json:"vars" jsonschema:"variables the profile defines for steps ({{name}})"`
+	Accounts    []string `json:"accounts" jsonschema:"usernames, tried in order"`
+	Cached      bool     `json:"cached" jsonschema:"a login is cached and shared right now"`
+	LastError   string   `json:"last_error,omitempty"`
+}
+
 type listSchedulesIn struct {
 	Test string `json:"test,omitempty" jsonschema:"only schedules of this test (name or id)"`
 }
@@ -770,6 +794,26 @@ func (h *handlers) regSchedulesAndInfo(s *mcp.Server) {
 				})
 			}
 			return out, fmt.Sprintf("%d schedules.", len(out.Schedules)), nil
+		})
+
+	addTool(s, "list_auth_profiles", "List auth profiles",
+		"List the server's auth profiles: shared, cached logins a test uses with `auth: {profile: <name>}` instead of its own login. Shows the variables each profile gives the steps (use them as {{name}}), the accounts (usernames only) and whether a login is cached. Read-only: profiles and their secrets are managed in the GoLoad UI (Settings › Auth profiles); secrets are never shown.",
+		kindRead, false,
+		func(ctx context.Context, _ listAuthProfilesIn) (listAuthProfilesOut, string, error) {
+			var ps []model.AuthProfileView
+			if err := h.get(ctx, "/api/auth-profiles", &ps); err != nil {
+				return listAuthProfilesOut{}, "", h.apiErr("listing auth profiles", err)
+			}
+			out := listAuthProfilesOut{Profiles: []AuthProfileOut{}}
+			for _, p := range ps {
+				o := AuthProfileOut{Name: p.Name, Description: p.Description, LoginURL: MaskURL(p.Login.URL),
+					Vars: authprofile.Vars(p.AuthProfile), Accounts: []string{}, Cached: p.Status.Cached, LastError: p.Status.LastError}
+				for _, a := range p.Accounts {
+					o.Accounts = append(o.Accounts, a.Username)
+				}
+				out.Profiles = append(out.Profiles, o)
+			}
+			return out, fmt.Sprintf("%d auth profiles.", len(out.Profiles)), nil
 		})
 
 	addTool(s, "get_server_info", "Get server info",

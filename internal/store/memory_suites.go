@@ -199,3 +199,17 @@ func (m *Memory) ListSuiteRuns(ctx context.Context, f SuiteRunFilter) ([]model.S
 	}
 	return out, nil
 }
+
+// DeleteSuiteRun removes one suite run.
+func (m *Memory) DeleteSuiteRun(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.sruns[id]; !ok {
+		return ErrNotFound
+	}
+	delete(m.sruns, id)
+	return nil
+}

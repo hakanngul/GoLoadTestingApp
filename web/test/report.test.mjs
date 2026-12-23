@@ -40,10 +40,12 @@ test('window params and parsing round-trip', () => {
   assert.equal(windowParams({ kind: 'steady' }).toString(), 'window=steady');
   assert.equal(windowParams({ kind: 'custom', from: 20.4, to: 70 }).toString(), 'window=custom&from=20&to=70');
   assert.deepEqual(parseWindow(new URLSearchParams('window=full')), { kind: 'full' });
+  assert.deepEqual(parseWindow(new URLSearchParams('window=steady')), { kind: 'steady' });
   assert.deepEqual(parseWindow(new URLSearchParams('window=custom&from=20&to=70')), { kind: 'custom', from: 20, to: 70 });
-  // invalid custom ranges fall back to steady
-  assert.deepEqual(parseWindow(new URLSearchParams('window=custom&from=70&to=20')), { kind: 'steady' });
-  assert.deepEqual(parseWindow(new URLSearchParams('')), { kind: 'steady' });
+  // invalid custom ranges and empty params fall back to the full run
+  assert.deepEqual(parseWindow(new URLSearchParams('window=custom&from=70&to=20')), { kind: 'full' });
+  assert.deepEqual(parseWindow(new URLSearchParams('window=bogus')), { kind: 'full' });
+  assert.deepEqual(parseWindow(new URLSearchParams('')), { kind: 'full' });
 });
 
 test('customWindow normalises drag order and rejects tiny ranges', () => {

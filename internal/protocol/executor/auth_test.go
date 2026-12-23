@@ -247,6 +247,7 @@ func TestAuth401InvalidatesAndRelogins(t *testing.T) {
 func TestAuthFailedLoginEndsIteration(t *testing.T) {
 	srv := newAuthServer(t, 0)
 	ex := authExecutor(t, srv.URL, authLoginYAML, "")
+	ex.(*authExec).backoffBase = time.Millisecond
 	c := &collector{}
 	iterate(ex, map[string]string{"user": "bad"}, c)
 	iterate(ex, map[string]string{"user": "bad"}, c) // not cached: retried
@@ -391,5 +392,90 @@ func TestNoAuthUnchanged(t *testing.T) {
 	iterate(ex, nil, c)
 	if got := c.steps(); got != "echo" {
 		t.Fatalf("results = %s", got)
+	}
+}
+
+// A failing login is retried about once per backoff window, not by every
+// virtual user in a tight loop.
+func TestAuthLoginBackoffLimitsRetries(t *testing.T) {
+	srv := newAuthServer(t, 0)
+	ex := authExecutor(t, srv.URL, authLoginYAML, "scope: shared")
+	ae := ex.(*authExec)
+	ae.backoffBase, ae.backoffMax = 50*time.Millisecond, 200*time.Millisecond
+	c := &collector{}
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				ex.Iterate(ctx, map[string]string{"user": "bad"}, time.Now(), c.sink)
+			}
+		}()
+	}
+	wg.Wait()
+	// Attempts at about 0, 50, 150, 350 and 550 ms.
+	if got := srv.logins.Load(); got < 3 || got > 6 {
+		t.Fatalf("logins = %d, want 3..6 with backoff 50ms..200ms", got)
+	}
+	if got := srv.dataHits.Load(); got != 0 {
+		t.Errorf("steps executed after failed login: %d", got)
+	}
+}
+
+func TestAuthLoginBackoffDoublesAndCaps(t *testing.T) {
+	ae := &authExec{failed: map[string]*loginFailure{}, backoffBase: time.Second, backoffMax: 30 * time.Second}
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
+	for i, w := range want {
+		before := time.Now()
+		ae.noteFailure("k")
+		got := ae.failed["k"].until.Sub(before)
+		if got < w || got > w+100*time.Millisecond {
+			t.Errorf("failure %d: backoff %v, want %v", i+1, got, w)
+		}
+	}
+}
+
+func TestAuthLoginBackoffResetOnSuccess(t *testing.T) {
+	srv := newAuthServer(t, 0)
+	ex := authExecutor(t, srv.URL, authLoginYAML, "scope: shared")
+	ae := ex.(*authExec)
+	ae.failed[""] = &loginFailure{n: 4, until: time.Now().Add(20 * time.Millisecond)}
+	c := &collector{}
+	start := time.Now()
+	iterate(ex, map[string]string{"user": "ann"}, c)
+	if d := time.Since(start); d < 20*time.Millisecond {
+		t.Errorf("login did not wait for the backoff: %v", d)
+	}
+	if got := c.count("auth:login", false); got != 1 {
+		t.Fatalf("auth:login ok = %d: %s", got, c.steps())
+	}
+	if got := c.count("data", false); got != 1 {
+		t.Errorf("data ok = %d: %s", got, c.steps())
+	}
+	ae.mu.Lock()
+	_, still := ae.failed[""]
+	ae.mu.Unlock()
+	if still {
+		t.Error("backoff state kept after a successful login")
+	}
+}
+
+func TestAuthLoginBackoffHonoursCancel(t *testing.T) {
+	srv := newAuthServer(t, 0)
+	ex := authExecutor(t, srv.URL, authLoginYAML, "scope: shared")
+	ex.(*authExec).failed[""] = &loginFailure{n: 1, until: time.Now().Add(time.Hour)}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	c := &collector{}
+	start := time.Now()
+	ex.Iterate(ctx, map[string]string{"user": "ann"}, time.Now(), c.sink)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Iterate blocked %v after cancel", d)
+	}
+	if n := len(c.res); n != 0 || srv.logins.Load() != 0 {
+		t.Errorf("results %d, logins %d; want none while backing off", n, srv.logins.Load())
 	}
 }

@@ -13,23 +13,29 @@ import (
 
 // Memory is an in-process Store used by tests and `serve -db memory`.
 //
-// It mirrors the PostgreSQL implementation's semantics (ordering, error
+// It mirrors the SQLite implementation's semantics (ordering, error
 // values, cascades, timestamp precision) and deep-copies every value that
 // crosses its boundary, so callers can never alias internal state.
 // The zero value is not usable; call NewMemory.
 type Memory struct {
-	mu      sync.RWMutex
-	tests   map[string]*memTest
-	names   map[string]string // test name -> test ID (unique index)
-	runs    map[string]*model.Run
-	metrics map[string][]memMetric                // run ID -> points, sorted by T
-	errs    map[string][]model.ErrorSample        // run ID -> samples, sorted by T
-	groups  map[string][]model.ErrorGroup         // run ID -> final error groups
-	scheds  map[string]*model.Schedule            // schedule ID -> schedule (TestName empty)
-	suites  map[string]*model.Suite               // suite ID -> suite (item names empty)
-	sruns   map[string]*model.SuiteRun            // suite run ID -> suite run
-	notifs  map[string]*model.NotificationChannel // channel ID -> channel
-	tokens  map[string]*memToken                  // API token ID -> token
+	mu       sync.RWMutex
+	tests    map[string]*memTest
+	names    map[string]string // test name -> test ID (unique index)
+	runs     map[string]*model.Run
+	metrics  map[string][]memMetric                // run ID -> points, sorted by T
+	errs     map[string][]model.ErrorSample        // run ID -> samples, sorted by T
+	groups   map[string][]model.ErrorGroup         // run ID -> final error groups
+	scheds   map[string]*model.Schedule            // schedule ID -> schedule (TestName empty)
+	suites   map[string]*model.Suite               // suite ID -> suite (item names empty)
+	sruns    map[string]*model.SuiteRun            // suite run ID -> suite run
+	notifs   map[string]*model.NotificationChannel // channel ID -> channel
+	tokens   map[string]*memToken                  // API token ID -> token
+	users    map[string]*memUser                   // user ID -> user
+	sessions map[string]*memSession                // session hash -> session
+	settings map[string]model.Setting
+	audit    []model.AuditEntry // setting key -> setting
+
+	authProfiles map[string]*model.AuthProfile // auth profile ID -> profile
 }
 
 type memTest struct {
@@ -47,17 +53,22 @@ var _ Store = (*Memory)(nil)
 // NewMemory returns an empty in-memory store.
 func NewMemory() *Memory {
 	return &Memory{
-		tests:   make(map[string]*memTest),
-		names:   make(map[string]string),
-		runs:    make(map[string]*model.Run),
-		metrics: make(map[string][]memMetric),
-		errs:    make(map[string][]model.ErrorSample),
-		groups:  make(map[string][]model.ErrorGroup),
-		scheds:  make(map[string]*model.Schedule),
-		suites:  make(map[string]*model.Suite),
-		sruns:   make(map[string]*model.SuiteRun),
-		notifs:  make(map[string]*model.NotificationChannel),
-		tokens:  make(map[string]*memToken),
+		tests:    make(map[string]*memTest),
+		names:    make(map[string]string),
+		runs:     make(map[string]*model.Run),
+		metrics:  make(map[string][]memMetric),
+		errs:     make(map[string][]model.ErrorSample),
+		groups:   make(map[string][]model.ErrorGroup),
+		scheds:   make(map[string]*model.Schedule),
+		suites:   make(map[string]*model.Suite),
+		sruns:    make(map[string]*model.SuiteRun),
+		notifs:   make(map[string]*model.NotificationChannel),
+		tokens:   make(map[string]*memToken),
+		users:    make(map[string]*memUser),
+		sessions: make(map[string]*memSession),
+		settings: make(map[string]model.Setting),
+
+		authProfiles: make(map[string]*model.AuthProfile),
 	}
 }
 
@@ -76,7 +87,7 @@ func (m *Memory) ListTests(ctx context.Context) ([]model.Test, error) {
 	defer m.mu.RUnlock()
 
 	// Newest run per test in one pass over runs (mirrors the single query
-	// used by Postgres).
+	// used by SQLite).
 	last := make(map[string]*model.Run, len(m.tests))
 	for _, r := range m.runs {
 		if cur, ok := last[r.TestID]; !ok || runLess(r, cur) {
@@ -295,7 +306,7 @@ func (m *Memory) UpdateRun(ctx context.Context, r model.Run) error {
 	next := normRun(cloneRun(r))
 	next.ID, next.TestID = cur.ID, cur.TestID
 	next.Label, next.Notes, next.ScheduleID, next.Pinned = cur.Label, cur.Notes, cur.ScheduleID, cur.Pinned
-	next.StartedBy = cur.StartedBy
+	next.StartedBy, next.Environment = cur.StartedBy, cur.Environment
 	if next.StartedAt.IsZero() {
 		next.StartedAt = cur.StartedAt
 	}
@@ -391,7 +402,7 @@ func (m *Memory) deleteRunLocked(id string) {
 }
 
 // runLess orders runs newest first (StartedAt desc, then ID desc), the
-// same order Postgres uses.
+// same order SQLite uses.
 func runLess(a, b *model.Run) bool {
 	if c := a.StartedAt.Compare(b.StartedAt); c != 0 {
 		return c > 0

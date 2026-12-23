@@ -6,6 +6,7 @@ import (
 
 	"github.com/hakanngul/GoLoadTestingApp/internal/metrics"
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
+	"github.com/hakanngul/GoLoadTestingApp/internal/stress"
 )
 
 // activeRun is the in-memory state of one run between Start and the end
@@ -20,6 +21,54 @@ type activeRun struct {
 	stats    *model.LiveStats // latest live stats (nil before the first tick)
 	finished bool             // done published; no more subscribers accepted
 	subs     map[*subscriber]struct{}
+	abortErr error // why the run ended itself (see abort)
+
+	// stress is the breakpoint detector of a stress run (nil otherwise). It
+	// is only used by the goroutine that emits the per-second points and,
+	// after that goroutine's loop has ended, by finalRun.
+	stress        *stress.Detector
+	stressStopped bool // the detector, not Stop, ended the run
+}
+
+// observeStress feeds one per-second point to the stress detector. When it
+// decides the target broke, the run is ended like a Stop, but marked so the
+// run finishes as a normal one (see finalRun).
+func (ar *activeRun) observeStress(p model.MetricPoint) {
+	if ar.stress == nil || !ar.stress.Observe(p) || !ar.stress.ShouldStop() {
+		return
+	}
+	ar.mu.Lock()
+	ar.stressStopped = true
+	ar.mu.Unlock()
+	ar.requestStop()
+}
+
+// endedByStress reports whether the stress detector stopped the run.
+func (ar *activeRun) endedByStress() bool {
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	return ar.stressStopped
+}
+
+// abort ends the run with err as its error (status error), e.g. when no
+// account of its auth profile can log in. Later calls are ignored.
+func (ar *activeRun) abort(err error) {
+	ar.mu.Lock()
+	first := ar.abortErr == nil && !ar.finished
+	if first {
+		ar.abortErr = err
+	}
+	ar.mu.Unlock()
+	if first {
+		ar.cancel()
+	}
+}
+
+// abortError returns the error passed to abort, if any.
+func (ar *activeRun) abortError() error {
+	ar.mu.Lock()
+	defer ar.mu.Unlock()
+	return ar.abortErr
 }
 
 // subscriber is one Subscribe call. Its channel is only sent to and

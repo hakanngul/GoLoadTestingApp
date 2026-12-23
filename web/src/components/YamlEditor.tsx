@@ -1,4 +1,5 @@
 import { useMemo, useRef, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 
 /** Monospace textarea with a line-number gutter. */
 export function YamlEditor({
@@ -12,6 +13,7 @@ export function YamlEditor({
   errorLines?: number[];
   height?: number;
 }) {
+  const { t } = useTranslation('tests');
   const gutter = useRef<HTMLDivElement>(null);
   const lines = useMemo(() => value.split('\n').length, [value]);
   const errs = useMemo(() => new Set(errorLines), [errorLines]);
@@ -46,7 +48,7 @@ export function YamlEditor({
         autoCorrect="off"
         wrap="off"
         value={value}
-        aria-label="Scenario YAML"
+        aria-label={t('yaml.ariaLabel')}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
         onScroll={(e) => {

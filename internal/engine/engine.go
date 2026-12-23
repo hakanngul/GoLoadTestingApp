@@ -22,6 +22,14 @@ type Options struct {
 	// OnDropped is called when an open-model arrival is skipped because
 	// MaxVUs in-flight iterations are already running. May be nil.
 	OnDropped func()
+	// StartSpread delays the first iteration of every closed-model VU by an
+	// evenly spread time in [0, StartSpread) (see startOffset). Without it, VUs that start together
+	// (a flat stage) or at regular intervals (a ramp) keep running in step
+	// whenever their iterations take a fixed time, e.g. a constant think
+	// time, and the request rate comes out as bursts and gaps instead of
+	// the steady VUs / (think + latency). Callers pass the longest step
+	// think time of the scenario; 0 disables it. The open model ignores it.
+	StartSpread time.Duration
 }
 
 // Engine runs one scenario's load profile on this node.

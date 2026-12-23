@@ -117,7 +117,7 @@ func TestValidateWSErrors(t *testing.T) {
 		{"body", func(st *Step) { st.Body = "x" }, "steps[1].body"},
 		{"assert", func(st *Step) { st.Assert = []Assert{{Type: AssertStatus, Value: "200", Op: "eq"}} }, "steps[1].assert"},
 		{"path", func(st *Step) { st.Path = "http://x/ws" }, "steps[1].path"},
-		{"think", func(st *Step) { st.ThinkTime = d(-time.Second) }, "steps[1].think_time"},
+		{"think", func(st *Step) { st.ThinkTime = Think{Duration: -time.Second} }, "steps[1].think_time"},
 		{"header", func(st *Step) { st.Headers = map[string]string{" ": "v"} }, "steps[1].headers"},
 		{"hold", func(st *Step) { st.WS.Hold = d(-time.Second) }, "steps[1].ws.hold"},
 		{"ping_every negative", func(st *Step) { st.WS.PingEvery = d(-time.Second) }, "steps[1].ws.ping_every"},

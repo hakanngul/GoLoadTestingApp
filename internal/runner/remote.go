@@ -23,6 +23,7 @@ type remotePlan struct {
 	n         int               // workers to use
 	provision int               // workers to launch first (0 = use connected ones)
 	files     map[string][]byte // data files for workers
+	auth      *cluster.AuthSpec // shared login of an auth profile (nil = none)
 }
 
 // connectedWorkers counts non-lost remote workers.
@@ -132,6 +133,7 @@ func (m *Manager) executeRemote(ctx context.Context, ar *activeRun, sc *scenario
 		Files:           plan.files,
 		MaxErrorSamples: m.maxSamples,
 		StartAt:         time.Now().Add(cluster.DefaultStartDelay),
+		Auth:            plan.auth,
 	}
 	rr, err := m.dispatcher.Start(ctx, spec, plan.n)
 	if err != nil {
@@ -193,6 +195,8 @@ func (m *Manager) executeRemote(ctx context.Context, ar *activeRun, sc *scenario
 
 	var runErr error
 	switch {
+	case ar.abortError() != nil:
+		runErr = ar.abortError()
 	case stopSent:
 		runErr = context.Canceled
 	case res.Err != nil:

@@ -329,6 +329,10 @@ func (m *Master) handle(wc *workerConn, msg *pb.WorkerMessage) {
 		if x.Errors.GetRunId() == run.id {
 			run.errorSamples(x.Errors.GetSamples())
 		}
+	case *pb.WorkerMessage_AuthExpired:
+		if x.AuthExpired.GetRunId() == run.id && run.auth != nil {
+			run.auth.expired(x.AuthExpired.GetVersion())
+		}
 	}
 	if finished != nil {
 		run.finished(wc.id, finished)
@@ -418,6 +422,9 @@ func (m *Master) Start(ctx context.Context, spec RunSpec, n int) (RemoteRun, err
 	sort.Slice(idle, func(i, j int) bool { return idle[i].id < idle[j].id })
 	picked := idle[:n]
 	run := newRemoteRun(spec.RunID, picked, m.grace, m.log)
+	if spec.Auth != nil {
+		run.auth = &runAuth{spec: spec.Auth, run: run, cur: spec.Auth.Grant}
+	}
 	for _, wc := range picked {
 		wc.state, wc.run, wc.runID = StateBusy, run, spec.RunID
 	}
@@ -437,6 +444,9 @@ func (m *Master) Start(ctx context.Context, spec RunSpec, n int) (RemoteRun, err
 			StartAtUnixNano: startAt.UnixNano(),
 			MaxErrorSamples: int32(spec.MaxErrorSamples),
 		}}}
+		if spec.Auth != nil {
+			msg.GetStart().Auth = grantToPB(spec.Auth.Grant)
+		}
 		run.setSent(wc.id, true) // before queueing: the reply may be immediate
 		if wc.enqueue(ctx, msg) {
 			continue

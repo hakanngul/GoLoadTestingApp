@@ -10,36 +10,53 @@ import (
 
 // API token queries (constant literals, see sqlite_sql_test.go).
 const (
-	sqliteTokenCols = `id, name, scope, prefix, created_at, last_used_at, expires_at`
+	// t = api_tokens, u = users (LEFT JOIN on the owner).
+	sqliteTokenCols = `t.id, t.name, t.scope, t.prefix, t.created_at, t.last_used_at, t.expires_at,
+	t.owner_id, u.email, u.role`
 
-	sqliteListTokensSQL = `SELECT id, name, scope, prefix, created_at, last_used_at, expires_at
-	FROM api_tokens ORDER BY created_at DESC, id DESC`
+	sqliteListTokensSQL = `SELECT t.id, t.name, t.scope, t.prefix, t.created_at, t.last_used_at, t.expires_at,
+	t.owner_id, u.email, u.role
+	FROM api_tokens t LEFT JOIN users u ON u.id = t.owner_id
+	ORDER BY t.created_at DESC, t.id DESC`
 
-	sqliteGetTokenSQL = `SELECT id, name, scope, prefix, created_at, last_used_at, expires_at
-	FROM api_tokens WHERE id = ?`
+	sqliteGetTokenSQL = `SELECT t.id, t.name, t.scope, t.prefix, t.created_at, t.last_used_at, t.expires_at,
+	t.owner_id, u.email, u.role
+	FROM api_tokens t LEFT JOIN users u ON u.id = t.owner_id WHERE t.id = ?`
 
-	sqliteTokenByHashSQL = `SELECT id, name, scope, prefix, created_at, last_used_at, expires_at
-	FROM api_tokens WHERE hash = ?`
+	sqliteTokenByHashSQL = `SELECT t.id, t.name, t.scope, t.prefix, t.created_at, t.last_used_at, t.expires_at,
+	t.owner_id, u.email, u.role
+	FROM api_tokens t LEFT JOIN users u ON u.id = t.owner_id WHERE t.hash = ?`
 
-	sqliteCreateTokenSQL = `INSERT INTO api_tokens (id, name, scope, prefix, hash, created_at, expires_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?)`
+	sqliteCreateTokenSQL = `INSERT INTO api_tokens (id, name, scope, prefix, hash, created_at, expires_at, owner_id)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 
 	sqliteDeleteTokenSQL = `DELETE FROM api_tokens WHERE id = ?`
 
 	sqliteTouchTokenSQL = `UPDATE api_tokens SET last_used_at = ? WHERE id = ?`
 )
 
+// optString encodes an optional string ("" = NULL).
+func optString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
 func scanSQLiteToken(sc interface{ Scan(...any) error }) (model.APIToken, error) {
 	var (
-		t                 model.APIToken
-		scope             string
-		created           int64
-		lastUsed, expires sql.NullInt64
+		t                  model.APIToken
+		scope              string
+		created            int64
+		lastUsed, expires  sql.NullInt64
+		owner, email, role sql.NullString
 	)
-	if err := sc.Scan(&t.ID, &t.Name, &scope, &t.Prefix, &created, &lastUsed, &expires); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &scope, &t.Prefix, &created, &lastUsed, &expires,
+		&owner, &email, &role); err != nil {
 		return model.APIToken{}, sqliteErr(err)
 	}
 	t.Scope = model.TokenScope(scope)
+	t.OwnerID, t.OwnerEmail, t.OwnerRole = owner.String, email.String, model.UserRole(role.String)
 	t.CreatedAt = fromMicros(created)
 	if lastUsed.Valid {
 		v := fromMicros(lastUsed.Int64)
@@ -79,7 +96,7 @@ func (s *SQLite) CreateToken(ctx context.Context, t model.APIToken, hash string)
 	var out model.APIToken
 	err := sqliteTx(ctx, s.w, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, sqliteCreateTokenSQL, id, t.Name, string(t.Scope), t.Prefix, hash,
-			toMicros(t.CreatedAt), optMicros(t.ExpiresAt)); err != nil {
+			toMicros(t.CreatedAt), optMicros(t.ExpiresAt), optString(t.OwnerID)); err != nil {
 			return sqliteErr(err)
 		}
 		var err error

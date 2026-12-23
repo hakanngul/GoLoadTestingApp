@@ -1,0 +1,75 @@
+/* Settings > Data cleanup (pages/SettingsCleanup.tsx). */
+.cleanup-nav {
+  max-width: 100%;
+  overflow-x: auto;
+  align-self: flex-start;
+}
+.cleanup-nav button {
+  white-space: nowrap;
+}
+.cleanup-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cleanup-toolbar .spacer {
+  flex: 1;
+}
+.cleanup-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+.cleanup-filters .field {
+  margin: 0;
+}
+.cleanup-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+}
+.t .check-col {
+  width: 1%;
+  padding-right: 0;
+}
+.t tr.cleanup-selected td {
+  background: var(--accent-soft);
+}
+.cleanup-groups,
+.cleanup-items {
+  margin: 0;
+  padding-left: 18px;
+}
+.cleanup-groups > li + li {
+  margin-top: 8px;
+}
+.cleanup-items {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.cleanup-filters .field > span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.import-h {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.import-table {
+  max-height: 320px;
+  overflow: auto;
+}
+.import-table td:last-child ul {
+  margin: 0;
+  padding-left: 16px;
+}
+.import-secrets {
+  margin-top: 10px;
+}

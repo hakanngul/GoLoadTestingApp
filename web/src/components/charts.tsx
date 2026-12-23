@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Area,
   AreaChart,
@@ -16,7 +17,9 @@ import {
   type TooltipProps,
 } from 'recharts';
 import type { HistBucket, MetricPoint } from '../api/types';
-import { fmtClock, fmtCompact, fmtMs, fmtRps, fmtSeconds } from '../lib/format';
+import { getLang, localDecimal as ld } from '../i18n/lang.ts';
+import { trailingMean } from '../lib/smooth';
+import { fmtClock, fmtCompact, fmtInt, fmtMs, fmtRps, fmtSeconds } from '../lib/format';
 import { bucketIndexFor, bucketRange, fmtEdgeMs, fmtShare, histRows, type HistRow } from '../lib/histogram';
 import { trimPartialTail } from '../lib/metrics';
 import type { ProfilePoint } from '../lib/scenario';
@@ -33,6 +36,8 @@ const TOKENS = [
   '--series-red',
   '--series-green',
   '--series-muted',
+  '--series-gray-1',
+  '--series-gray-2',
   '--grid',
   '--text-3',
   '--border-strong',
@@ -58,10 +63,12 @@ export function runColors(p: Palette): string[] {
 export function usePalette(): Palette {
   const [p, setP] = useState<Palette>(readPalette);
   useEffect(() => {
-    // The theme lives in <html data-theme> (src/lib/theme.ts); re-read the
-    // tokens whenever it changes (user toggle or OS change under "system").
+    // The theme lives in <html data-theme> (src/lib/theme.ts) and the palette
+    // in <html data-palette> (src/lib/palettes.ts); re-read the tokens
+    // whenever either changes (user toggle, OS change under "system", or
+    // the instance palette arriving / being changed in Settings).
     const obs = new MutationObserver(() => setP(readPalette()));
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-palette'] });
     return () => obs.disconnect();
   }, []);
   return p;
@@ -155,7 +162,7 @@ export function TimeSeriesChart({
   yFmt = fmtCompact,
   yFmtRight = fmtCompact,
   integerY = false,
-  emptyText = 'Waiting for data…',
+  emptyText,
   highlight,
   onSelectRange,
 }: {
@@ -177,12 +184,13 @@ export function TimeSeriesChart({
   /** Enables drag-to-select on the chart; called with the dragged x range. */
   onSelectRange?: (a: number, b: number) => void;
 }) {
+  const { t } = useTranslation('runs');
   const pal = usePalette();
   const [drag, setDrag] = useState<{ a: number; b: number } | null>(null);
   if (data.length === 0) {
     return (
       <div style={{ height }}>
-        <div className="chart-empty">{emptyText}</div>
+        <div className="chart-empty">{emptyText ?? t('charts.waiting')}</div>
       </div>
     );
   }
@@ -226,9 +234,9 @@ export function TimeSeriesChart({
             <ReferenceArea
               x1={highlight.from}
               x2={highlight.to}
-              fill={pal['--accent']}
+              fill={pal['--series-1']}
               fillOpacity={0.08}
-              stroke={pal['--accent']}
+              stroke={pal['--series-1']}
               strokeOpacity={0.35}
               strokeDasharray="3 3"
               ifOverflow="extendDomain"
@@ -241,9 +249,9 @@ export function TimeSeriesChart({
             <ReferenceArea
               x1={Math.min(drag.a, drag.b)}
               x2={Math.max(drag.a, drag.b)}
-              fill={pal['--accent']}
+              fill={pal['--series-1']}
               fillOpacity={0.18}
-              stroke={pal['--accent']}
+              stroke={pal['--series-1']}
               strokeOpacity={0.6}
             />
           )}
@@ -308,28 +316,34 @@ export function TimeSeriesChart({
 }
 
 // ---------- axis formatters ----------
-export const yMs = (v: number) => (v >= 1000 ? `${+(v / 1000).toFixed(2)}s` : `${+v.toFixed(1)}`);
-export const yPct = (v: number) => `${+(v * 100).toFixed(2)}%`;
+export const yMs = (v: number) => (v >= 1000 ? `${ld(String(+(v / 1000).toFixed(2)))}s` : ld(String(+v.toFixed(1))));
+export const yPct = (v: number) => {
+  const s = ld(String(+(v * 100).toFixed(2)));
+  return getLang() === 'tr' ? `%${s}` : `${s}%`;
+};
 
 // ---------- run charts (live + result) ----------
 
 export function useRunSeries() {
+  const { t } = useTranslation('runs');
   const pal = usePalette();
   return useMemo(
     () => ({
       rps: [
-        { key: 'rps', label: 'RPS', color: pal['--series-1'] },
-        { key: 'target', label: 'Target', color: pal['--series-muted'], dashed: true },
+        { key: 'rps', label: t('charts.rpsRaw'), color: pal['--series-gray-1'] },
+        { key: 'rps_avg', label: t('charts.rpsAvg'), color: pal['--series-1'] },
+        { key: 'target', label: t('charts.target'), color: pal['--series-muted'], dashed: true },
       ] as Series[],
       latency: [
-        { key: 'p50_ms', label: 'p50', color: pal['--series-1'] },
-        { key: 'p95_ms', label: 'p95', color: pal['--series-2'] },
-        { key: 'p99_ms', label: 'p99', color: pal['--series-3'] },
-        { key: 'active', label: 'Active VUs', color: pal['--series-muted'], dashed: true, axis: 'right' },
+        // p95 is the headline percentile (brand series); p50/p99 stay neutral.
+        { key: 'p50_ms', label: 'p50', color: pal['--series-gray-2'] },
+        { key: 'p95_ms', label: 'p95', color: pal['--series-1'] },
+        { key: 'p99_ms', label: 'p99', color: pal['--series-gray-1'] },
+        { key: 'active', label: t('charts.activeVus'), color: pal['--series-muted'], dashed: true, axis: 'right' },
       ] as Series[],
-      errors: [{ key: 'errors', label: 'Errors/s', color: pal['--series-red'] }] as Series[],
+      errors: [{ key: 'errors', label: t('charts.errorsPerSecond'), color: pal['--series-red'] }] as Series[],
     }),
-    [pal],
+    [pal, t],
   );
 }
 
@@ -353,24 +367,42 @@ export function RunCharts({
   onSelectRange?: (a: number, b: number) => void;
   throughputExtra?: ReactNode;
 }) {
+  const { t } = useTranslation('runs');
   const s = useRunSeries();
-  const data = useMemo(() => (finished ? trimPartialTail(points) : points) as unknown as Row[], [points, finished]);
-  const rpsSeries = s.rps.map((x) => (x.key === 'target' ? { ...x, label: `Target (${targetUnit})` } : x));
+  const data = useMemo(() => {
+    const rows = finished ? trimPartialTail(points) : points;
+    // A second without requests has no latency: leave a gap instead of drawing 0 ms.
+    const avg = trailingMean(rows.map((p) => p.rps));
+    return rows.map((p, i) => {
+      const r = { ...p, rps_avg: avg[i] };
+      return p.requests > 0 ? r : { ...r, p50_ms: null, p95_ms: null, p99_ms: null };
+    }) as unknown as Row[];
+  }, [points, finished]);
+  // The target (VUs or it/s) is a different quantity than requests per
+  // second: it gets its own right axis instead of sharing the RPS scale.
+  const rpsSeries = s.rps.map((x) =>
+    x.key === 'target' ? { ...x, label: t('charts.targetUnit', { unit: targetUnit }), axis: 'right' as const } : x,
+  );
   return (
     <div className="stack" style={{ gap: 12 }}>
-      <ChartCard title="Throughput — requests/s · target in iterations/s" series={rpsSeries} extra={throughputExtra}>
+      <ChartCard title={t('charts.throughputTitle', { unit: targetUnit })} series={rpsSeries} extra={throughputExtra}>
         <TimeSeriesChart
           data={data}
           series={rpsSeries}
           fmt={fmtRps}
+          yFmtRight={fmtCompact}
           xMax={xMax}
           height={230}
           highlight={highlight}
           onSelectRange={onSelectRange}
         />
+        <div className="r2-axis-note">
+          <span>{t('charts.axisLeftRps')}</span>
+          <span>{t('charts.axisRightTarget', { unit: targetUnit })}</span>
+        </div>
       </ChartCard>
       <div className="grid-2" style={{ gap: 12 }}>
-        <ChartCard title="Latency percentiles (ms)" series={s.latency}>
+        <ChartCard title={t('charts.latencyTitle')} series={s.latency}>
           <TimeSeriesChart
             data={data}
             series={s.latency}
@@ -381,7 +413,7 @@ export function RunCharts({
             highlight={highlight && { from: highlight.from, to: highlight.to }}
           />
         </ChartCard>
-        <ChartCard title="Errors per second" series={s.errors}>
+        <ChartCard title={t('charts.errorsTitle')} series={s.errors}>
           <TimeSeriesChart
             data={data}
             series={s.errors}
@@ -399,6 +431,7 @@ export function RunCharts({
 // ---------- latency distribution ----------
 
 function HistTooltip({ active, payload, total }: TooltipProps<number, string> & { total: number }) {
+  const { t } = useTranslation('runs');
   if (!active || !payload || payload.length === 0) return null;
   const row = payload[0]?.payload as HistRow | undefined;
   if (!row) return null;
@@ -406,9 +439,9 @@ function HistTooltip({ active, payload, total }: TooltipProps<number, string> & 
     <div className="chart-tooltip">
       <div className="tt-head">{bucketRange(row)}</div>
       <div className="tt-row">
-        <span className="text-2">Requests</span>
+        <span className="text-2">{t('charts.requests')}</span>
         <span className="tt-v">
-          {row.count.toLocaleString()} · {fmtShare(row.count, total)}
+          {fmtInt(row.count)} · {fmtShare(row.count, total)}
         </span>
       </div>
     </div>
@@ -429,21 +462,22 @@ export function LatencyHistogram({
   p99?: number;
   height?: number;
 }) {
+  const { t } = useTranslation('runs');
   const pal = usePalette();
   const rows = useMemo(() => histRows(buckets), [buckets]);
   if (rows.length === 0) return null;
   const total = rows.reduce((a, r) => a + r.count, 0);
   const marks = [
-    { key: 'p50', v: p50, color: pal['--series-1'] },
-    { key: 'p95', v: p95, color: pal['--series-2'] },
-    { key: 'p99', v: p99, color: pal['--series-3'] },
+    { key: 'p50', v: p50, color: pal['--series-gray-2'] },
+    { key: 'p95', v: p95, color: pal['--series-1'] },
+    { key: 'p99', v: p99, color: pal['--series-gray-1'] },
   ].flatMap((m) => {
     const idx = bucketIndexFor(buckets, m.v ?? NaN);
     return idx < 0 ? [] : [{ ...m, idx }];
   });
   const series: Series[] = marks.map((m) => ({ key: m.key, label: `${m.key} ${fmtMs(m.v)}`, color: m.color, dashed: true }));
   return (
-    <ChartCard title="Latency distribution" series={series}>
+    <ChartCard title={t('charts.distributionTitle')} series={series}>
       <div style={{ height }}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={rows} margin={{ top: 14, right: 12, bottom: 0, left: 4 }} barCategoryGap={1}>
@@ -467,7 +501,7 @@ export function LatencyHistogram({
               tickLine={false}
             />
             <Tooltip isAnimationActive={false} cursor={{ fill: pal['--grid'], fillOpacity: 0.6 }} content={<HistTooltip total={total} />} />
-            <Bar dataKey="count" fill={pal['--series-1']} fillOpacity={0.85} isAnimationActive={false} radius={[2, 2, 0, 0]} />
+            <Bar dataKey="count" fill={pal['--series-gray-2']} fillOpacity={0.85} isAnimationActive={false} radius={[2, 2, 0, 0]} />
             {marks.map((m) => (
               <ReferenceLine
                 key={m.key}
@@ -482,7 +516,7 @@ export function LatencyHistogram({
         </ResponsiveContainer>
       </div>
       <div className="hint" style={{ marginTop: 4 }}>
-        Latency in ms (log scale) · each bar is one bucket · markers show the window percentiles
+        {t('charts.distributionHint')}
       </div>
     </ChartCard>
   );
@@ -491,11 +525,12 @@ export function LatencyHistogram({
 // ---------- load profile preview ----------
 
 export function ProfileChart({ points, unit, height = 140 }: { points: ProfilePoint[]; unit: string; height?: number }) {
+  const { t } = useTranslation('runs');
   const pal = usePalette();
   if (points.length < 2) {
     return (
       <div style={{ height }}>
-        <div className="chart-empty">Add stages to see the profile</div>
+        <div className="chart-empty">{t('charts.addStages')}</div>
       </div>
     );
   }
@@ -533,7 +568,7 @@ export function ProfileChart({ points, unit, height = 140 }: { points: ProfilePo
             cursor={{ stroke: pal['--text-3'], strokeDasharray: '3 3' }}
             content={
               <ChartTooltip
-                series={[{ key: 'target', label: `Target (${unit})`, color: pal['--series-1'] }]}
+                series={[{ key: 'target', label: t('charts.targetUnit', { unit }), color: pal['--series-1'] }]}
                 fmt={(v) => String(v)}
                 xLabel={(x) => `t = ${fmtSeconds(x)}`}
               />
@@ -583,11 +618,12 @@ export function TrendChart({
   height?: number;
   baselineIdx?: number;
 }) {
+  const { t } = useTranslation('runs');
   const pal = usePalette();
   if (data.length === 0) {
     return (
       <div style={{ height }}>
-        <div className="chart-empty">No finished runs</div>
+        <div className="chart-empty">{t('charts.noFinishedRuns')}</div>
       </div>
     );
   }
@@ -620,7 +656,7 @@ export function TrendChart({
               stroke={pal['--text-3']}
               strokeOpacity={0.5}
               strokeDasharray="2 3"
-              label={{ value: 'baseline', position: 'top', fill: pal['--text-3'], fontSize: 10 }}
+              label={{ value: t('charts.baseline'), position: 'top', fill: pal['--text-3'], fontSize: 10 }}
             />
           )}
           {base &&
@@ -639,7 +675,7 @@ export function TrendChart({
                 fmt={fmt}
                 xLabel={(x) => {
                   const r = data.find((d) => d.idx === x);
-                  return r ? `${r.title}${r.baseline ? ' · baseline' : ''}` : '';
+                  return r ? `${r.title}${r.baseline ? ` · ${t('charts.baseline')}` : ''}` : '';
                 }}
               />
             }

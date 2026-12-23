@@ -266,3 +266,36 @@ func TestRequestBaseURL(t *testing.T) {
 		t.Errorf("forwarded = %q", got)
 	}
 }
+
+func TestHTTPPublicURLFuncIsLive(t *testing.T) {
+	var mu sync.Mutex
+	pub := "https://first.example"
+	e := newHTTPEnv(t, "tok-1", func(o *HTTPOptions) {
+		o.PublicURL = "https://static.example"
+		o.PublicURLFunc = func() string { mu.Lock(); defer mu.Unlock(); return pub }
+	})
+	cs := e.connect(t, "tok-1")
+	serverURL := func() string {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_server_info", Arguments: map[string]any{}})
+		if err != nil || res.IsError {
+			t.Fatalf("get_server_info: err=%v res=%+v", err, res)
+		}
+		m, _ := res.StructuredContent.(map[string]any)
+		s, _ := m["server_url"].(string)
+		return s
+	}
+	set := func(v string) { mu.Lock(); pub = v; mu.Unlock() }
+
+	if got := serverURL(); got != "https://first.example" {
+		t.Errorf("server_url = %q, want the func's value over PublicURL", got)
+	}
+	set("https://second.example/")
+	if got := serverURL(); got != "https://second.example" {
+		t.Errorf("server_url after change = %q, want https://second.example", got)
+	}
+	set("")
+	if got := serverURL(); got != e.srv.URL {
+		t.Errorf("server_url with empty func = %q, want the request's host %q", got, e.srv.URL)
+	}
+}

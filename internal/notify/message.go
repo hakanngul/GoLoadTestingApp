@@ -14,7 +14,7 @@ const maxErrLen = 200
 
 // runText is the Slack message for a finished run, for example
 //
-//	GoLoad: run FAILED — checkout · 1,234 req · p95 45 ms · errors 2.1% · https://goload.example.com/runs/ID
+//	GoLoad: run FAILED — checkout · 1,234 req · p95 45 ms · errors 2.1% · https://goload.example.com/runs/ID · report: https://goload.example.com/run-report/ID
 func (n *Notifier) runText(r model.Run) string {
 	parts := []string{"GoLoad: run " + strings.ToUpper(string(r.Status)) + " — " + slackEscape(r.TestName)}
 	parts = append(parts, summaryParts(r.Summary)...)
@@ -24,8 +24,8 @@ func (n *Notifier) runText(r model.Run) string {
 	if r.StartedBy != "" {
 		parts = append(parts, "started by "+slackEscape(r.StartedBy))
 	}
-	if n.base != "" {
-		parts = append(parts, n.base+"/runs/"+r.ID)
+	if base := n.baseURL(); base != "" {
+		parts = append(parts, base+"/runs/"+r.ID, "report: "+base+"/run-report/"+r.ID)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -41,8 +41,8 @@ func (n *Notifier) suiteText(s model.SuiteRun) string {
 	if s.StartedBy != "" {
 		head += " · started by " + slackEscape(s.StartedBy)
 	}
-	if n.base != "" {
-		head += " · " + n.base + "/suite-runs/" + s.ID
+	if base := n.baseURL(); base != "" {
+		head += " · " + base + "/suite-runs/" + s.ID
 	}
 	lines := []string{head}
 	for _, it := range s.Items {

@@ -45,8 +45,13 @@ func (r *sqliteNotificationRow) dest() []any {
 	return []any{&c.ID, &c.Name, &c.Kind, &c.URL, &r.events, &r.onlyFailures, &r.enabled, &r.created, &r.updated}
 }
 
-func (r *sqliteNotificationRow) channel() (model.NotificationChannel, error) {
+func (r *sqliteNotificationRow) channel(open func(string) (string, error)) (model.NotificationChannel, error) {
 	out := r.c
+	url, err := open(out.URL)
+	if err != nil {
+		return model.NotificationChannel{}, err
+	}
+	out.URL = url
 	events, err := decodeEvents(r.events)
 	if err != nil {
 		return model.NotificationChannel{}, err
@@ -64,7 +69,7 @@ func (s *SQLite) getNotification(ctx context.Context, q sqliteQuerier, id string
 	if err := q.QueryRowContext(ctx, sqliteGetNotificationSQL, id).Scan(r.dest()...); err != nil {
 		return model.NotificationChannel{}, sqliteErr(err)
 	}
-	return r.channel()
+	return r.channel(s.openSecret)
 }
 
 // ListNotificationChannels returns every channel, oldest created first.
@@ -80,7 +85,7 @@ func (s *SQLite) ListNotificationChannels(ctx context.Context) ([]model.Notifica
 		if err := rows.Scan(r.dest()...); err != nil {
 			return nil, sqliteErr(err)
 		}
-		c, err := r.channel()
+		c, err := r.channel(s.openSecret)
 		if err != nil {
 			return nil, err
 		}
@@ -106,11 +111,15 @@ func (s *SQLite) CreateNotificationChannel(ctx context.Context, c model.Notifica
 	if err != nil {
 		return model.NotificationChannel{}, err
 	}
+	sealed, err := s.sealSecret(c.URL)
+	if err != nil {
+		return model.NotificationChannel{}, err
+	}
 	id, ts := newID(), toMicros(now())
 	var out model.NotificationChannel
 	err = sqliteTx(ctx, s.w, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, sqliteCreateNotificationSQL,
-			id, c.Name, c.Kind, c.URL, events, boolInt(c.OnlyFailures), boolInt(c.Enabled), ts, ts); err != nil {
+			id, c.Name, c.Kind, sealed, events, boolInt(c.OnlyFailures), boolInt(c.Enabled), ts, ts); err != nil {
 			return sqliteErr(err)
 		}
 		out, err = s.getNotification(ctx, tx, id)
@@ -131,10 +140,14 @@ func (s *SQLite) UpdateNotificationChannel(ctx context.Context, c model.Notifica
 	if err != nil {
 		return model.NotificationChannel{}, err
 	}
+	sealed, err := s.sealSecret(c.URL)
+	if err != nil {
+		return model.NotificationChannel{}, err
+	}
 	var out model.NotificationChannel
 	err = sqliteTx(ctx, s.w, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, sqliteUpdateNotificationSQL,
-			c.Name, c.Kind, c.URL, events, boolInt(c.OnlyFailures), boolInt(c.Enabled), toMicros(now()), c.ID)
+			c.Name, c.Kind, sealed, events, boolInt(c.OnlyFailures), boolInt(c.Enabled), toMicros(now()), c.ID)
 		if err != nil {
 			return sqliteErr(err)
 		}

@@ -1,440 +1,653 @@
 # GoLoad
 
-GoLoad sends HTTP and WebSocket load from one or more workers and shows the results live in a web UI. One Go binary runs as the master (API, UI, worker coordinator), as a worker, or as a standalone CLI.
+GoLoad, HTTP ve WebSocket servislerine yük testi yapan bir araçtır. Testleri web arayüzünde (ya da YAML ile) yazarsınız, çalıştırırsınız ve sonuçları canlı izlersiniz. Daha fazla yük gerektiğinde başka makinelere **worker** ekleyerek kapasiteyi büyütürsünüz.
+
+Her şey tek bir Go binary'sidir (`goloadtest`). Aynı binary üç rolde çalışır:
+
+| Rol | Komut | Ne yapar |
+|---|---|---|
+| **Master** | `goloadtest serve` | Arayüz, REST API, veritabanı, zamanlayıcı. Worker'lara iş dağıtır. |
+| **Worker** | `goloadtest worker -master host:9090` | Master'a bağlanır, ona verilen payda yükü hedefe gönderir. Veritabanı ve disk gerekmez. |
+| **CLI** | `goloadtest run senaryo.yaml` | Sunucusuz, tek seferlik koşum. CI için çıkış kodu döndürür. |
 
 ```
-goloadtest run scenario.yaml          # CLI: single node, exit code for CI
-goloadtest serve                      # master: UI + REST API + gRPC for workers
-goloadtest worker -master host:9090   # worker: generates load for the master
+  Kullanıcılar, CI, MCP ──► master :8080 (arayüz + API)
+                               ▲
+                               │ gRPC :9090 (worker'lar master'a bağlanır)
+           ┌───────────────────┼───────────────────┐
+        worker-1            worker-2            worker-3
+           └──────── HTTP / WebSocket yükü ────────┴──► hedef sistem
 ```
 
-## Quick start
+## İçindekiler
 
-### macOS (UI in 3 commands)
+1. Hızlı başlangıç: tek makine
+2. Worker ekleme
+3. Ortak sunucu kurulumu (Docker Compose)
+4. Veri, yedek ve gizli anahtar
+5. Senaryo formatı, auth profilleri, test isteği (`goloadtest try`)
+6. Zamanlanmış testler, test suite'leri, CI'dan çalıştırma, MCP, bildirimler
+7. Nasıl ölçer, güvenlik, geliştirme
+
+Ayrıntılı dokümanlar `docs/` altında: [workers.md](docs/workers.md) (DevOps için worker kurulumu), [auth-profiles.md](docs/auth-profiles.md), [database.md](docs/database.md), [security.md](docs/security.md), [mcp.md](docs/mcp.md), [aws.md](docs/workers.md).
+
+---
+
+## 1. Hızlı başlangıç: tek makine
+
+Gereksinimler: Go 1.24+, Node 22 ve pnpm 10 (arayüzü derlemek için). Veritabanı sunucusu gerekmez; varsayılan depolama tek bir SQLite dosyasıdır.
 
 ```bash
-brew install go node pnpm        # Go 1.24+, Node 22+, pnpm 10
-make serve                       # builds the UI + binary, starts on :8080
+brew install go node pnpm
+make serve                # arayüzü ve binary'yi derler, :8080'de başlatır
 open http://localhost:8080
 ```
 
-`make serve` keeps tests, runs, metrics and error groups in `./goload.db`
-(SQLite, created on first start; survives restarts) and allows any target. No
-database server is needed. `GOLOAD_DB=memory make serve` gives a throwaway
-store instead. Runs are kept forever by default; `GOLOAD_RETENTION=90d make serve`
-deletes finished runs older than 90 days (see [Retention](#retention)).
+`make serve` yerel geliştirme içindir ve şunları kendisi ayarlar:
 
-Requirements: Go 1.24+, Node 22 + pnpm (for the UI build). PostgreSQL 16 is optional (see [Data and backups](#data-and-backups)).
-
-```bash
-make build                                   # builds web/ then bin/goloadtest
-./bin/goloadtest run examples/smoke.yaml     # CLI only, no server
-```
-
-Master with UI, single node, data in `./goload.db`:
-
-```bash
-GOLOAD_ALLOWED_TARGETS='*' ./bin/goloadtest serve -grpc-addr ""
-# open http://localhost:8080
-```
-
-Master with Postgres and two workers on the same machine:
-
-```bash
-export GOLOAD_WORKER_TOKEN=$(openssl rand -hex 32)
-./bin/goloadtest serve -db 'postgres://user:pass@localhost:5432/goload?sslmode=disable' \
-  -allow-targets 'api.staging.example.com' -token "$(openssl rand -hex 32)"
-./bin/goloadtest worker -master 127.0.0.1:9090 &
-./bin/goloadtest worker -master 127.0.0.1:9090 &
-```
-
-Docker Compose (master, SQLite in the `goload-data` volume at `/data/goload.db`): copy `deploy/env.example` to `.env`, fill it in, then run `docker compose up -d`. For PostgreSQL add the override: `docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d`. For AWS (spot workers, Terraform) see [docs/aws.md](docs/aws.md).
-
-### Data and backups
-
-`serve -db` (or `GOLOAD_DB`) picks the store:
-
-| Value | Store |
+| Ne | Nasıl |
 |---|---|
-| `sqlite:./goload.db` (default), `sqlite:/data/goload.db`, or a path ending in `.db` | SQLite file (pure Go, no CGO); the directory is created if needed |
-| `postgres://user:pass@host:5432/goload?sslmode=disable` (or `postgresql://`) | PostgreSQL 16 |
-| `memory` | In-memory, lost on exit |
+| Veri | `./goload.db` (SQLite). Yeniden başlatmada kaybolmaz. `GOLOAD_DB=memory make serve` geçici depolama kullanır. |
+| Giriş token'ı | `GOLOAD_TOKEN` yoksa bir kez üretilir ve `.env.goload-token` dosyasına yazılır (izin 600, git'e girmez). |
+| Gizli anahtar | `GOLOAD_SECRET_KEY` yoksa bir kez üretilir ve `.env.goload-secret` dosyasına yazılır. Auth profili şifreleri, webhook URL'leri ve Slack token'ı bu anahtarla şifrelenir. **Bu dosyayı veritabanından ayrı yedekleyin** (bkz. bölüm 4). |
+| İlk kullanıcı | Boş veritabanında `admin@goload.local` oluşturulur. Parola `GOLOAD_ADMIN_PASSWORD` ile verilir; verilmezse rastgele üretilip terminale **bir kez** yazılır. Token ile girmek için giriş sayfasındaki "access token" bağlantısını kullanın. |
+| Hedefler | Her hosta yük gönderilebilir (`GOLOAD_ALLOWED_TARGETS='*'`). Yalnızca yerel kullanım içindir. |
+| Kayıt | Herkes hesap açabilir (`GOLOAD_REGISTER_DOMAINS='*'`). |
+| MCP | `/mcp` açıktır; `GOLOAD_MCP=0 make serve` kapatır. |
+| Worker | **Kabul etmez.** Yük master'ın içinde üretilir. Worker bağlamak için `make serve-cluster` (bölüm 2). |
 
-The startup log names the store in use. Schema migrations run automatically on
-start for both SQLite and PostgreSQL. SQLite runs in WAL mode, so next to
-`goload.db` you will see `goload.db-wal` and `goload.db-shm` while the master
-runs; treat the three as one. One master per database file: SQLite fits the
-single-master design (workers never touch the database). Use PostgreSQL if you
-already run one or want managed backups (e.g. RDS).
-
-Back up the SQLite store with either:
+Sunucu olmadan yalnızca CLI:
 
 ```bash
-sqlite3 goload.db ".backup backup.db"   # safe while the master is running
-cp goload.db backup.db                  # only while the master is stopped
+make build                                   # web/ ve ardından bin/goloadtest derlenir
+./bin/goloadtest run examples/smoke.yaml
 ```
 
-Restore by stopping the master and putting the backup in place as `goload.db`
-(delete any stale `goload.db-wal` / `goload.db-shm`). Switching between SQLite
-and PostgreSQL does not migrate existing data.
+---
 
-#### Retention
+## 2. Worker ekleme
 
-Every run stores one metric point (with its HDR histograms) per second, so the
-database grows with every test you run: roughly 4 KiB per run-second on SQLite,
-about 2.4 MiB for a 10-minute run. Nothing is deleted unless you opt in:
+### Worker'a ne zaman ihtiyaç var?
+
+Worker olmadan yük master'ın kendi içinde üretilir ve bu çoğu test için yeterlidir. Şu durumlarda worker ekleyin:
+
+- Koşum sırasında **"Generator CPU"** (yük üreticinin CPU'su) %80'i geçiyor. Bu noktadan sonra ölçülen gecikme hedeften değil, yük üreticisinden gelebilir.
+- Tek makinenin ağı ya da bağlantı sayısı yetmiyor.
+- Yükün farklı makinelerden (farklı kaynak IP'lerden) gelmesi gerekiyor.
+
+Aynı makinede birden çok worker çalıştırmak **kapasite artırmaz**; CPU'yu ve ağı paylaşırlar. Aynı makinede çalıştırmak yalnızca kurulumu denemek için anlamlıdır.
+
+### Özet: 4 adım
+
+| Adım | Nerede | Ne yapılır |
+|---|---|---|
+| 1 | Master | gRPC portu (9090) açık ve bir **worker token'ı** ile başlatılır. Yerelde: `make serve-cluster` |
+| 2 | Her worker makinesi | Aynı token ile `goloadtest worker -master <master>:9090` çalıştırılır. Yerelde: `make worker` |
+| 3 | Arayüz | **Ayarlar → Worker'lar** sayfasında worker'ların `idle` (boşta) göründüğü kontrol edilir. |
+| 4 | Arayüz | Koşum başlatırken **Worker sayısı** seçilir. |
+
+Master'da worker listesi tanımlanmaz. Worker'lar master'a kendileri bağlanır; worker eklemek için yeni bir worker başlatmak, çıkarmak için durdurmak yeter.
+
+### Adım 1: Master'ı worker kabul edecek şekilde başlatın
+
+Master iki şeye ihtiyaç duyar:
+
+- **gRPC adresi:** `-grpc-addr :9090` (ya da `GOLOAD_GRPC_ADDR`). Varsayılan `:9090`'dır; `make serve` bunu kapatır.
+- **Worker token'ı:** `GOLOAD_WORKER_TOKEN`. Master ve tüm worker'lar aynı değeri kullanır. Bu bir şifredir; `openssl rand -hex 32` ile üretin.
+
+**Yerelde (geliştirme makinesi).** `make serve` yerine:
 
 ```bash
-goloadtest serve -retention 90d ...        # or GOLOAD_RETENTION=90d; also 720h, 1d12h
-goloadtest prune -older-than 30d -dry-run  # one-shot: list what would be deleted
-goloadtest prune -older-than 30d           # ... and delete it (-db as for serve)
+make serve-cluster        # make serve ile aynı, ek olarak worker'lar için :9090 açık
 ```
 
-With `-retention` the master prunes at start and then every hour, and logs how
-many runs it deleted; `0` (the default) keeps everything, and anything below
-`1h` is rejected. A run is deleted, with its metrics, error samples and error
-groups, once it has finished (any status but queued/running) and its finish
-time (start time if it never recorded one) is older than the retention. Some
-runs are always kept, whatever their age: **a test's baseline run**, **the
-latest finished run of each test** (so the Tests page, trends and comparisons
-always have something to show) and any run you **pin** (pin icon on the run
-page; "Pinned runs are never removed by retention"). Deleting a run by hand
-still works for pinned runs. Deleting a test still deletes all of its runs.
-`GET /api/health` reports the active setting as `retention_seconds`, and the
-Runs page shows it.
+`make serve-cluster` token'ı ve gizli anahtarı `make serve` ile aynı dosyalardan okur (aynı veritabanı, aynı giriş). Worker token'ını ilk açılışta üretip `.env.goload-worker-token` dosyasına yazar (izin 600, git'e girmez). Açılışta şunu yazar: `goload: accepting workers on :9090` ve `worker coordinator listening on :9090`.
 
-SQLite gives the space back to the file system after each prune that deleted
-something (incremental auto-vacuum, run in 16 MiB steps). A database file
-created before this feature has to be rewritten once with a full `VACUUM` to
-enable that; it happens on its first prune (after the delete, so on the
-smaller file), blocks the master's writes while it runs and needs free disk
-space for a copy of the remaining data. Measured: 50 runs x 600 s (119 MiB),
-45 runs pruned to 12 MiB in 0.4 s with the one-time `VACUUM`, 1.3 s with the
-incremental path. PostgreSQL reuses the freed space through autovacuum; the
-files only shrink with a manual `VACUUM FULL`.
+<details>
+<summary>Make olmadan aynı komut</summary>
 
-## Scenario format
+```bash
+make build
+[ -s .env.goload-worker-token ] || (umask 077 && openssl rand -hex 32 > .env.goload-worker-token)
+export GOLOAD_WORKER_TOKEN="$(cat .env.goload-worker-token)"
+export GOLOAD_TOKEN="$(cat .env.goload-token)"
+export GOLOAD_SECRET_KEY="$(cat .env.goload-secret)"
+GOLOAD_DB=sqlite:./goload.db GOLOAD_ALLOWED_TARGETS='*' GOLOAD_REGISTER_DOMAINS='*' \
+  ./bin/goloadtest serve -grpc-addr :9090
+```
 
-One YAML file per test. `internal/scenario/types.go` is the single source of truth. Examples live in `examples/`:
+`GOLOAD_SECRET_KEY` verilmezse master açılır ama veritabanındaki şifreli değerleri (auth profili şifreleri, Slack token'ı, webhook URL'leri) okuyamaz; bu profilleri kullanan testler login olamaz.
+</details>
 
-| File | Shows |
+**Sunucuda (Docker Compose).** `.env` dosyasında `GOLOAD_WORKER_TOKEN` zorunludur; compose 9090'ı zaten açar (bkz. bölüm 3).
+
+### Adım 2: Worker'ı başlatın
+
+Worker'ın bilmesi gereken iki şey vardır: master'ın adresi ve worker token'ı.
+
+| Değişken | Flag | Zorunlu | Açıklama |
+|---|---|---|---|
+| `GOLOAD_MASTER` | `-master` | evet | Master'ın gRPC adresi, ör. `10.0.1.5:9090` |
+| `GOLOAD_WORKER_TOKEN` | `-token` | evet | Master'daki değerin aynısı. Ortam değişkenini tercih edin; flag'ler `ps` çıktısında görünür. |
+| `GOLOAD_WORKER_ID` | `-id` | hayır | Arayüzde görünen ad. Varsayılan: hostname + rastgele ek. Benzersiz olmalı. |
+
+**Aynı makinede (deneme).** Her worker için yeni bir terminal açın:
+
+```bash
+make worker WORKER_ID=worker-1
+make worker WORKER_ID=worker-2     # ikinci terminalde
+```
+
+`make worker` token'ı `.env.goload-worker-token` dosyasından okur ve `127.0.0.1:9090`'a bağlanır. Başka bir master için `make worker MASTER=10.0.1.5:9090`.
+
+**Başka bir makinede (binary ile).** Binary'yi hedef işletim sistemi için derleyip kopyalayın. Master ile **aynı sürüm** olmalı.
+
+```bash
+# Geliştirme makinesinde: Linux worker için
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o goloadtest-linux ./cmd/goloadtest
+scp goloadtest-linux kullanici@worker-host:/usr/local/bin/goloadtest
+
+# Worker makinesinde (token: master'daki .env.goload-worker-token dosyasının içeriği)
+export GOLOAD_WORKER_TOKEN=<master'daki token>
+goloadtest worker -master <master-ip>:9090 -id worker-1
+```
+
+**Başka bir makinede (Docker ile).** Master'ın kullandığı imajın aynısını kullanın:
+
+```bash
+docker run -d --name goload-worker --restart unless-stopped \
+  --network host --ulimit nofile=1048576:1048576 \
+  -e GOLOAD_MASTER=<master-ip>:9090 \
+  -e GOLOAD_WORKER_TOKEN="$GOLOAD_WORKER_TOKEN" \
+  -e GOLOAD_WORKER_ID=worker-1 \
+  registry.example.com/goloadtest:<sürüm> worker
+```
+
+Kubernetes, systemd ve AWS (koşum başına otomatik açılan spot worker) örnekleri: [docs/workers.md](docs/workers.md), [docs/workers.md](docs/workers.md).
+
+**Ağ gereksinimleri:**
+
+| Kimden | Kime | Port | Neden |
+|---|---|---|---|
+| worker | master | TCP 9090 | Kontrol bağlantısı (worker başına tek, uzun ömürlü bağlantı) |
+| worker | hedef sistem | hedefin portu (genelde 443/80) | Yükün kendisi |
+| kullanıcılar, CI | master | TCP 8080 | Arayüz ve API |
+
+- Worker'ın gelen port açmasına gerek yoktur; bağlantıyı worker başlatır.
+- 9090'ı **yalnızca worker ağına** açın. Bu port şu an şifresizdir (TLS yok); internete açmayın.
+- Hedef sistem worker'ların kaynak IP'lerinden gelen trafiğe izin vermelidir. Hedef ekibine bu IP'leri bildirin (IP bazlı captcha ya da rate limit varsa özellikle).
+
+### Adım 3: Bağlandığını kontrol edin
+
+- **Arayüz:** **Ayarlar → Worker'lar** (Settings → Workers, superadmin). Her worker için durum, adres, CPU ve sürüm görünür. Sayfa 5 sn'de bir yenilenir.
+- **Master log'u:** `cluster: worker connected worker=worker-1 addr=… version=…`
+- **Worker log'u:** `goload worker <sürüm> connecting to <master>:9090`
+
+Worker durumları:
+
+| Durum | Anlamı |
 |---|---|
-| `smoke.yaml` | Open model, simple GETs, thresholds |
-| `login_flow.yaml` | Closed model, CSV users, token extract, think time |
-| `spike.yaml` | Ramp and a sudden spike |
-| `websocket_chat.yaml` | WebSocket: connect, join, hold, ping |
-| `auth_login.yaml` | Scenario-level auth: cached per-user login, injected header |
+| `idle` | Bağlı ve boşta; koşum alabilir. |
+| `busy` | Bir koşumda yük üretiyor. |
+| `lost` | 5 sn'dir sinyal gelmiyor (durduruldu, ağ koptu). Listede 5 dk kalır. |
 
-The UI editor produces the same YAML (Form and YAML tabs stay in sync).
+### Adım 4: Testi worker'larla çalıştırın
 
-### Cookies and redirects
+Worker sayısı testin kendisinde değil, **koşumu başlatırken** seçilir:
 
-GoLoad behaves like Locust (`requests.Session`), JMeter (Cookie Manager + Follow Redirects) and a browser: every virtual user keeps its cookies, and redirects are followed. Both are on by default and need no YAML.
+| Nereden | Nasıl |
+|---|---|
+| Test → **Koşum başlat** | **Gelişmiş seçenekler → Worker sayısı**. Alanın yanında kaç worker'ın boşta olduğu yazar. |
+| Test paketi (suite) | Her test satırında ayrı worker sayısı (`1` = master'da çalışır). |
+| Zamanlanmış test | Zamanlama diyaloğunda **Worker** alanı (yalnızca tek test hedefinde). |
+| CI | `goloadtest remote run --test "<ad>" --workers 3` |
+| API | `POST /api/tests/{id}/runs` gövdesi `{"workers": 3}` |
+
+Kurallar:
+
+- Yük seçilen worker'lar arasında **tam olarak bölünür** (ramp'ler ve `unique` CSV satırları dahil). Örnek: 30 VU ve 3 worker = worker başına 10 VU. Senaryodaki yük toplam yüktür; worker sayısını artırmak toplam yükü artırmaz, yalnızca dağıtır.
+- Koşum, istenen sayıda worker **o anda boştaysa** başlar. Değilse `not enough idle workers: 3 requested, 2 idle` hatasıyla hiç başlamaz. (AWS provisioner tanımlıysa master eksik worker'ları açar ve koşum sonunda kapatır.)
+- En az bir uzak worker bağlıyken yük **yalnızca worker'larda** üretilir; master yük üretmez. Hiç uzak worker yoksa ve worker sayısı 1 ise koşum master'da çalışır.
+- Auth profilleri worker'larda da çalışır: login'i master bir kez yapar ve token'ı worker'lara dağıtır; worker'lar login servisine gitmez.
+
+### Worker çıkarma
+
+Worker sürecini (ya da container'ı, pod'u) durdurun; master'da bir şey yapmaya gerek yoktur. Boştaki bir worker'ı durdurmak güvenlidir. Koşum sırasında durdurulan worker kendi payını bırakır: master bir uyarı yazar ve koşum kalan worker'larla, istenenden **daha az yükle** devam eder.
+
+### Sorun giderme
+
+| Belirti | Neden ve çözüm |
+|---|---|
+| Worker `master rejected worker: … invalid or missing worker token` ile kapanıyor | Token master'dakiyle aynı değil. İki taraftaki `GOLOAD_WORKER_TOKEN` değerini kontrol edin. |
+| Worker sürekli `connection to master lost; reconnecting` yazıyor | 9090'a ulaşılamıyor (firewall, security group) ya da master `-grpc-addr ""` ile (ör. `make serve`) çalışıyor. Worker makinesinden `nc -vz <master> 9090` ile deneyin. |
+| Master `serve: -worker-token … is required with -grpc-addr` ile açılmıyor | Master'da `GOLOAD_WORKER_TOKEN` tanımlı değil. |
+| Koşum `not enough idle workers: N requested, M idle` hatası veriyor | Boştaki worker az. Worker ekleyin, worker sayısını düşürün ya da meşgul olanların bitmesini bekleyin. |
+| Worker bağlı ama hedefe istekler bağlantı hatası alıyor | Hedef, worker'ın IP'sine izin vermiyor ya da worker makinesindeki DNS hedefi çözemiyor. |
+| Worker listesinde farklı sürümler var | Master ve tüm worker'lara aynı sürümü kurun; karışık sürüm desteklenmez. |
+| Koşum sırasında worker `lost` oldu | Ağ kopması ya da worker durduruldu. Koşum kalanlarla devam eder; worker'ın log'una bakın. |
+
+### Arka planda ne olur
+
+Worker'lar master'a gRPC ile bağlanır (`proto/cluster.proto`) ve tek bir stream'i açık tutar. Her koşum için master:
+
+1. yükü worker'lar arasında tam olarak böler (ramp'ler dahil);
+2. hiçbir satır iki kez kullanılmasın diye `unique` CSV satırlarını paylaştırır;
+3. tüm worker'ları aynı anda başlatır;
+4. her saniyenin metriklerini tüm worker'lar raporlayınca birleştirir (geç kalanlara 2 sn tanınır); yüzdelikler HDR histogramlarından hesaplanır, ortalanmaz.
+
+Worker'lar master yeniden başlayınca kendiliğinden yeniden bağlanır (1 sn'den 30 sn'ye artan bekleme ile). Yeniden başlatma sırasında aktif olan koşumlar `error` olarak işaretlenir.
+
+---
+
+## 3. Ortak sunucu kurulumu (Docker Compose)
+
+```bash
+cp deploy/env.example .env      # doldurun; .env'yi asla commit etmeyin
+docker compose up -d --build
+docker compose logs master      # ilk superadmin parolası (üretildiyse) burada
+```
+
+`.env` değişkenleri:
+
+| Değişken | Zorunlu | Açıklama |
+|---|---|---|
+| `GOLOAD_TOKEN` | evet | Master token (`admin` yetkisi). `openssl rand -hex 32` |
+| `GOLOAD_WORKER_TOKEN` | evet | Worker'ların gRPC portunda sunduğu ortak şifre. `openssl rand -hex 32` |
+| `GOLOAD_ALLOWED_TARGETS` | evet | Yük gönderilebilecek hostlar, ör. `api.stage.sirket.com,*.stage.sirket.com,10.0.0.0/8` |
+| `GOLOAD_SECRET_KEY` | önerilir | Auth profili şifrelerini, webhook URL'lerini ve Slack token'ını veritabanında şifreler. `openssl rand -base64 32`. Boşsa bunlar düz metin saklanır. |
+| `GOLOAD_ADMIN_EMAIL` | hayır | İlk superadmin e-postası (varsayılan `admin@goload.local`) |
+| `GOLOAD_ADMIN_PASSWORD` | hayır | İlk superadmin parolası (en az 8 karakter). Boşsa rastgele üretilir ve log'a bir kez yazılır |
+| `GOLOAD_REGISTER_DOMAINS` | hayır | Kendi hesabını açabilecek e-posta domainleri, ör. `sirket.com`. Boş: kapalı, kullanıcıları superadmin ekler |
+| `GOLOAD_DB` | hayır | Varsayılan SQLite (`/data/goload.db`). PostgreSQL / SQL Server için bkz. [docs/database.md](docs/database.md) |
+| `GOLOAD_RETENTION` | hayır | Eski koşumları silme süresi, ör. `90d`. Varsayılan: hiç silme |
+
+- Arayüz ve API `:8080`, worker'lar için gRPC `:9090`. 9090'ı yalnızca worker ağına açın.
+- Kullanıcılar: **Ayarlar → Kullanıcılar → Kullanıcı ekle**.
+- Worker eklemek için bölüm 2; DevOps için Kubernetes/systemd ayrıntıları [docs/workers.md](docs/workers.md).
+- AWS (koşum başına spot worker, Terraform): [docs/workers.md](docs/workers.md).
+- TLS: arayüz için uygulamanın önüne bir reverse proxy / ingress koyun. Worker gRPC trafiği şu an şifresizdir; ayrıntı [docs/workers.md](docs/workers.md) içinde.
+
+---
+
+## 4. Veri, yedek ve gizli anahtar
+
+### Depolama seçimi
+
+`serve -db` (ya da `GOLOAD_DB`) depolamayı seçer:
+
+| Değer | Depolama |
+|---|---|
+| `sqlite:./goload.db` (varsayılan), `sqlite:/data/goload.db` ya da `.db` ile biten bir yol | SQLite dosyası (saf Go, CGO yok); dizin gerekirse oluşturulur |
+| `postgres://user:password@host:5432/goload` | PostgreSQL 13+ (sizin oluşturduğunuz boş bir veritabanı) |
+| `sqlserver://user:password@host:1433?database=goload` | SQL Server 2016+ ya da Azure SQL (sizin oluşturduğunuz boş bir veritabanı) |
+| `memory` | Bellekte, çıkışta kaybolur |
+
+Veritabanı kurulumda bir kez seçilir; veriler aralarında taşınmaz. PostgreSQL ve SQL Server (bağlantı dizeleri, TLS) için [docs/database.md](docs/database.md). Worker'lar veritabanına hiç dokunmaz; bir veritabanını tek bir master kullanır.
+
+Açılış log'u kullanılan depolamayı yazar. Şema migration'ları açılışta otomatik çalışır. SQLite WAL modunda çalışır; master çalışırken `goload.db` yanında `goload.db-wal` ve `goload.db-shm` dosyalarını görürsünüz, üçünü tek bir bütün sayın.
+
+### Gizli anahtar (`GOLOAD_SECRET_KEY`)
+
+Auth profili şifreleri, webhook URL'leri ve Slack token'ı bu anahtarla şifrelenip saklanır (veritabanında `enc:v1:` ile başlarlar). Anahtar ilk verildiğinde daha önce düz metin saklanmış değerler bir kez şifrelenir; log `encrypted stored secrets count=N` yazar.
+
+- `make serve` anahtarı `.env.goload-secret` dosyasında tutar; sunucuda `.env` içinde ya da secret manager'da tutun.
+- **Anahtarı veritabanından ayrı yedekleyin.** Anahtar kaybolursa şifreli değerler okunamaz: auth profillerinin şifrelerini ve bildirim kanallarını yeniden girmeniz gerekir. Eksik ya da yanlış anahtarla master açılır ama bu değerleri okuyamaz: auth profilli testler login olamaz, bildirimler gitmez (bildirim kanalları için açılışta log'a hata yazılır).
+- Anahtar 32 rastgele byte olmalıdır: base64 (`openssl rand -base64 32`) ya da 64 hex karakter. Parola gibi serbest metin kabul edilmez; master açılmaz.
+
+### SQLite yedeği
+
+```bash
+sqlite3 goload.db ".backup backups/goload-$(date +%Y%m%d-%H%M%S).db"   # master çalışırken güvenli
+cp goload.db backup.db                                                  # yalnızca master durmuşken
+```
+
+`backups/` dizini git'e girmez. Geri yüklemek için master'ı durdurun, yedeği `goload.db` olarak yerine koyun (eski `goload.db-wal` / `goload.db-shm` dosyalarını silin). Testleri ayrıca ZIP olarak dışa aktarabilirsiniz: **Ayarlar → Veri temizliği → Testleri dışa aktar (ZIP)**.
+
+### Saklama süresi (retention)
+
+Her run saniyede bir metrik noktası (HDR histogramlarıyla) saklar, yani veritabanı her testle büyür: SQLite'ta run-saniyesi başına yaklaşık 4 KiB, 10 dakikalık bir run için yaklaşık 2,4 MiB. Siz açmadıkça hiçbir şey silinmez:
+
+```bash
+goloadtest serve -retention 90d ...        # ya da GOLOAD_RETENTION=90d; 720h, 1d12h da olur
+goloadtest prune -older-than 30d -dry-run  # tek seferlik: neyin silineceğini listeler
+goloadtest prune -older-than 30d           # ... ve siler (-db, serve'deki gibi)
+```
+
+`-retention` ile master açılışta ve sonra saatte bir temizlik yapar ve kaç run sildiğini log'a yazar. `0` (varsayılan) her şeyi saklar; `1h` altı değerler reddedilir. Bir run, bittiğinde (queued/running dışında her durum) ve bitiş zamanı (hiç kaydedilmediyse başlangıç zamanı) saklama süresinden eskiyse metrikleri, hata örnekleri ve hata gruplarıyla birlikte silinir. Bazı run'lar yaşından bağımsız hep saklanır: **testin baseline run'ı**, **her testin son biten run'ı** (Tests sayfası, trendler ve karşılaştırmalar hep bir şey göstersin diye) ve **sabitlediğiniz (pin)** run'lar (run sayfasındaki pin ikonu). Sabitlenmiş run'lar elle yine silinebilir. Bir testi silmek tüm run'larını siler. `GET /api/health` etkin ayarı `retention_seconds` olarak döndürür; Runs sayfası da gösterir.
+
+SQLite, bir şey silen her temizlikten sonra alanı dosya sistemine geri verir (artımlı auto-vacuum, 16 MiB adımlarla). Bu özellikten önce oluşturulmuş bir veritabanı dosyasının bunu etkinleştirmek için bir kez tam `VACUUM` ile yeniden yazılması gerekir; bu, ilk temizlikte (silmeden sonra, yani daha küçük dosyada) olur, çalışırken master'ın yazmalarını bloklar ve kalan verinin bir kopyası kadar boş disk ister. Ölçüm: 50 run × 600 sn (119 MiB), 45 run silinerek 12 MiB'a indi; tek seferlik `VACUUM` ile 0,4 sn, artımlı yolla 1,3 sn.
+
+---
+
+## Senaryo formatı
+
+Her test bir YAML dosyasıdır. Tek doğru kaynak `internal/scenario/types.go`. Örnekler `examples/` altında:
+
+| Dosya | Gösterdiği |
+|---|---|
+| `smoke.yaml` | Açık model, basit GET'ler, eşikler |
+| `login_flow.yaml` | Kapalı model, CSV kullanıcılar, token extract, think time |
+| `spike.yaml` | Ramp ve ani spike |
+| `websocket_chat.yaml` | WebSocket: bağlan, katıl, bekle, ping |
+| `auth_login.yaml` | Senaryo düzeyinde auth: kullanıcı başına önbelleğe alınan login, eklenen header |
+
+Arayüzdeki editör aynı YAML'ı üretir (Form ve YAML sekmeleri senkron kalır).
+
+### Cookie'ler ve yönlendirmeler
+
+GoLoad, Locust (`requests.Session`), JMeter (Cookie Manager + Follow Redirects) ve bir tarayıcı gibi davranır: her sanal kullanıcı kendi cookie'lerini tutar ve yönlendirmeler takip edilir. İkisi de varsayılan olarak açıktır ve YAML gerektirmez.
 
 ```yaml
 target:
   base_url: https://www.example.com
-  cookies: false            # default true: keep cookies per virtual user
-  follow_redirects: false   # default true: follow 301/302/303/307/308
-  max_redirects: 5          # default 10
+  cookies: false            # varsayılan true: sanal kullanıcı başına cookie tut
+  follow_redirects: false   # varsayılan true: 301/302/303/307/308 takip et
+  max_redirects: 5          # varsayılan 10
 steps:
   - name: old link
     path: /old
-    follow_redirects: false # per step; overrides the target setting
+    follow_redirects: false # adım başına; target ayarını ezer
     assert: [{type: status, value: "301"}]
 ```
 
-- **Cookies.** `Set-Cookie` of every response (each redirect hop, the `auth.login` request and WebSocket handshakes included) is stored in the virtual user's cookie jar and sent back on later requests to that site, HTTP and WebSocket alike. A `Cookie` header you set yourself is merged with the jar; your cookie wins on a name clash.
-  - *Closed model:* one jar per virtual user for its whole life, across iterations, like a Locust user or a JMeter thread. A site that first answers `302` + `Set-Cookie` is redirected once per VU.
-  - *Open model:* every iteration is a new visitor and starts with an empty jar (it is redirected once per iteration). Cookies are still shared between the steps of that iteration.
-  - *`auth: {type: login}`:* the cookies the login sets are cached with the token and given to every virtual user that reuses the cached login (see Authentication).
-- **Redirects.** A step reports the **final** response: status, assertions, `extract` (including `from: header`) and bytes are those of the last response, and its latency (and `target.timeout`) covers the whole chain. `303`, and `301`/`302` after anything but GET/HEAD, continue as a GET without body; `307`/`308` repeat method and body. A chain that would repeat a request it already made fails at once with `redirect loop: /a → /b → /a`; longer chains stop after `max_redirects` hops.
-- **Where a redirect may lead.** A hop that stays on the same host is always followed. A hop to another host is followed only if the server's target allowlist has that host (`redirect to https://… not allowed (host not in allowlist)` otherwise); see [docs/security.md](docs/security.md) for distributed workers. `Authorization`, the header injected by `auth:`, your own `Cookie` header and a `Host` override are never sent to another host.
-- **User-Agent.** Requests are sent as `GoLoad/<version>` unless a target or step header sets `User-Agent`.
+- **Cookie'ler.** Her yanıtın `Set-Cookie` değeri (her yönlendirme adımı, `auth.login` isteği ve WebSocket el sıkışmaları dahil) sanal kullanıcının cookie kavanozuna yazılır ve o siteye sonraki isteklerde (HTTP ve WebSocket) geri gönderilir. Kendi koyduğunuz `Cookie` header'ı kavanozla birleştirilir; aynı adda sizin cookie'niz kazanır.
+  - *Kapalı model:* her sanal kullanıcının tüm ömrü boyunca, iterasyonlar arasında tek kavanozu vardır (Locust kullanıcısı ya da JMeter thread'i gibi). İlk yanıtı `302` + `Set-Cookie` olan bir site VU başına bir kez yönlendirir.
+  - *Açık model:* her iterasyon yeni bir ziyaretçidir ve boş kavanozla başlar (iterasyon başına bir kez yönlendirilir). Cookie'ler o iterasyonun adımları arasında yine paylaşılır.
+  - *`auth: {type: login}`:* login'in koyduğu cookie'ler token ile birlikte önbelleğe alınır ve önbellekteki login'i kullanan her sanal kullanıcıya verilir (bkz. **Kimlik doğrulama**).
+- **Yönlendirmeler.** Bir adım **son** yanıtı raporlar: status, assertion'lar, `extract` (`from: header` dahil) ve byte'lar son yanıta aittir; gecikme (ve `target.timeout`) tüm zinciri kapsar. `303` ve GET/HEAD dışındaki isteklerden sonra gelen `301`/`302`, gövdesiz GET olarak devam eder; `307`/`308` metodu ve gövdeyi tekrarlar. Daha önce yaptığı bir isteği tekrarlayacak bir zincir hemen `redirect loop: /a → /b → /a` hatasıyla başarısız olur; daha uzun zincirler `max_redirects` adımdan sonra durur.
+- **Yönlendirme nereye gidebilir.** Aynı host'ta kalan adım her zaman takip edilir. Başka bir host'a giden adım yalnızca sunucunun hedef allowlist'inde o host varsa takip edilir (yoksa `redirect to https://… not allowed (host not in allowlist)`); dağıtık worker'lar için bkz. [docs/security.md](docs/security.md). `Authorization`, `auth:` ile eklenen header, kendi `Cookie` header'ınız ve `Host` override'ı başka bir host'a asla gönderilmez.
+- **User-Agent.** Bir target ya da adım header'ı `User-Agent` koymadıkça istekler `GoLoad/<version>` olarak gönderilir.
 
-> **Behaviour change.** Earlier versions never followed redirects and kept no cookies. A step that expects a redirect status (`assert: status 301/302`, or `extract` of the `Location` header) now sees the final response instead: add `follow_redirects: false` to that step. Scenarios that sent a `Cookie` header by hand keep working. To get the old behaviour everywhere, set `target.cookies: false` and `target.follow_redirects: false`.
+> **Davranış değişikliği.** Eski sürümler yönlendirmeleri hiç takip etmez ve cookie tutmazdı. Yönlendirme status'ü bekleyen bir adım (`assert: status 301/302` ya da `Location` header'ının `extract`'ı) artık son yanıtı görür: o adıma `follow_redirects: false` ekleyin. Elle `Cookie` header'ı gönderen senaryolar çalışmaya devam eder. Eski davranışı her yerde istiyorsanız `target.cookies: false` ve `target.follow_redirects: false` koyun.
 
-### Regression check against the baseline run
+### Baseline run'a göre regresyon kontrolü
 
-A test can have a baseline run (**Set as baseline** on a run). With `regression` rules the finished run's whole-run summary is compared with the baseline's, and a rule that is violated fails the run just like a failed threshold.
+Bir testin bir baseline run'ı olabilir (bir run'da **Set as baseline**). Baseline yalnızca **passed** durumundaki bir run olabilir. `regression` kurallarıyla biten run'ın tüm run özeti baseline'ınkiyle karşılaştırılır; ihlal edilen kural, başarısız bir eşik gibi run'ı fail eder.
 
 ```yaml
 regression:
-  - {metric: p95_ms, max_increase_pct: 20}      # p95 may be at most 20% slower
-  - {metric: error_rate, max_increase: 0.01}    # absolute: at most +1 percentage point
-  - {metric: rps, max_decrease_pct: 10}         # throughput may drop at most 10%
+  - {metric: p95_ms, max_increase_pct: 20}      # p95 en fazla %20 yavaşlayabilir
+  - {metric: error_rate, max_increase: 0.01}    # mutlak: en fazla +1 yüzde puan
+  - {metric: rps, max_decrease_pct: 10}         # throughput en fazla %10 düşebilir
 ```
 
-- `metric`: `p50_ms`, `p90_ms`, `p95_ms`, `p99_ms`, `mean_ms`, `max_ms`, `error_rate` (fraction) or `rps`.
-- Exactly one limit per rule: `max_increase_pct` (run <= baseline x (1 + N/100)), `max_increase` (run <= baseline + N), `max_decrease_pct` (run >= baseline x (1 - N/100)) or `max_decrease` (run >= baseline - N). Values must not be negative.
-- Each rule adds a result named like `p95_ms vs baseline` to the run's thresholds, with the computed limit (rounded to 3 decimals) and the baseline value. A percentage limit on a baseline of 0 allows no movement (N% of 0 is 0).
-- Checked when the run ends, locally and in distributed mode; stopped and error runs keep their status. Without a usable baseline (none set, it is the run itself, or it has no summary) the check is skipped with a run warning and the run is not failed.
-- `goloadtest run` has no stored baseline, so it prints a note and skips the rules.
+- `metric`: `p50_ms`, `p90_ms`, `p95_ms`, `p99_ms`, `mean_ms`, `max_ms`, `error_rate` (oran) ya da `rps`.
+- Kural başına tam olarak bir sınır: `max_increase_pct` (run <= baseline × (1 + N/100)), `max_increase` (run <= baseline + N), `max_decrease_pct` (run >= baseline × (1 - N/100)) ya da `max_decrease` (run >= baseline - N). Değerler negatif olamaz.
+- Her kural, run'ın eşiklerine `p95_ms vs baseline` gibi adlandırılmış bir sonuç ekler; hesaplanan sınır (3 ondalığa yuvarlanmış) ve baseline değeriyle. 0 olan bir baseline'da yüzde sınırı hiç harekete izin vermez (0'ın %N'i 0'dır).
+- Run bittiğinde kontrol edilir, yerelde ve dağıtık modda; stopped ve error run'lar durumlarını korur. Kullanılabilir bir baseline yoksa (tanımlı değil, run'ın kendisi ya da özeti yok) kontrol bir run uyarısıyla atlanır ve run fail edilmez.
+- `goloadtest run`'ın saklanmış baseline'ı yoktur; bir not basar ve kuralları atlar.
 
-### Authentication
+### Kimlik doğrulama (senaryo)
 
-An `auth:` block authenticates iterations without making login a step of every iteration:
+Bir `auth:` bloğu, login'i her iterasyonun bir adımı yapmadan iterasyonları doğrular:
 
 ```yaml
 auth:
   type: login              # login | bearer | basic
-  scope: per_user          # default; or shared (one login per load generator)
-  refresh: 15m             # re-login after this age (0 = never)
-  login:                   # an HTTP step; method defaults to POST here
+  scope: per_user          # varsayılan; ya da shared (yük üreticisi başına bir login)
+  refresh: 15m             # bu yaştan sonra yeniden login (0 = asla)
+  login:                   # bir HTTP adımı; metod burada varsayılan POST
     path: /login
     body: '{"username":"{{username}}","password":"{{password}}"}'
     extract: [{var: token, from: json, expr: data.access_token}]
-# header: Authorization    value: Bearer {{token}}   (defaults)
+# header: Authorization    value: Bearer {{token}}   (varsayılanlar)
 ```
 
-- `per_user` caches one login per distinct rendered login request (usually one per CSV row); concurrent iterations for the same user wait for a single login. Logins are reported as step `auth:login`; cache hits report nothing.
-- The header is added to every HTTP step and WebSocket handshake unless the step sets it itself. `inject: false` only exposes the extracted variables.
-- A failed login fails the iteration and is retried next time; a `401` from any step drops the cached login.
-- Session cookies work like the token: the login runs as a new visitor, the cookies it sets are cached with the extracted variables, and every virtual user that uses that login gets them in its cookie jar before its first step. With `scope: shared` all virtual users share one server-side session; with `per_user` there is one per distinct login. A re-login (`refresh`, or after a `401`) replaces them. A login that only sets a session cookie needs no `extract`: set `inject: false` (cookies must stay enabled).
-- `bearer` (`token: "{{api_key}}"`) and `basic` (`username`, `password`) need no login; `{{var}}`s come from CSV data.
+- `per_user`, render edilmiş her farklı login isteği için bir login önbelleğe alır (genellikle CSV satırı başına bir). Aynı kullanıcı için eşzamanlı iterasyonlar tek bir login'i bekler. Login'ler `auth:login` adımı olarak raporlanır; önbellekten gelenler raporlanmaz.
+- Header, adım kendisi koymadıkça her HTTP adımına ve WebSocket el sıkışmasına eklenir. `inject: false` yalnızca extract edilen değişkenleri açar.
+- Başarısız login iterasyonu fail eder. Aynı kullanıcı için bir sonraki login 1 sn, sonra 2 sn, 4 sn… (en fazla 30 sn) bekletilir; bu sürede login servisine istek atılmaz. Herhangi bir adımdan gelen `401` önbellekteki login'i düşürür.
+- Oturum cookie'leri token gibi çalışır: login yeni bir ziyaretçi olarak çalışır, koyduğu cookie'ler extract edilen değişkenlerle önbelleğe alınır ve o login'i kullanan her sanal kullanıcı ilk adımından önce bunları kavanozuna alır. `scope: shared` ile tüm sanal kullanıcılar sunucu tarafında tek oturumu paylaşır; `per_user` ile farklı login başına bir oturum vardır. Yeniden login (`refresh` ya da `401` sonrası) bunları değiştirir. Yalnızca oturum cookie'si koyan bir login `extract` gerektirmez: `inject: false` koyun (cookie'ler açık kalmalı).
+- `bearer` (`token: "{{api_key}}"`) ve `basic` (`username`, `password`) login gerektirmez; `{{var}}` değerleri CSV verisinden gelir.
 
-### Test request (`goloadtest try`)
+### Auth profilleri (paylaşılan login)
 
-Before starting a run, send ONE iteration and see exactly what the target answers:
+Login tanımı, hesaplar ve gizli değerler sunucuda tutulur (**Settings › Auth profilleri**); test sadece adını verir:
 
-- **UI:** the **Test request** button next to Run / Save in both editors sends the current, possibly unsaved scenario. A drawer shows each step (status, time, rendered URL, every redirect that was followed, the names of the cookies sent and stored, headers with secrets masked, a body snippet, extracted variables, every assertion) and hints at the top. Hints that carry a fix (e.g. a new `base_url`) have an **Apply** button that edits the form.
-- **CLI:** `goloadtest try [-v] [-json] scenario.yaml` prints the same report; exit 0 when every step passed, 1 otherwise.
-- **API:** `POST /api/tests/try` `{yaml, test_id?}` (see `internal/api/doc.go`).
+```yaml
+auth: {profile: example-stage-member}
+steps:
+  - name: GET /Member/Get
+    path: /Member/Get
+    headers: {token: "{{token}}", Authorization: "{{basic_auth}}"}
+```
 
-It runs the login (if any) and each step once, in order, through the same executors as a run, and stops at the first failing step like a run does. `{{vars}}` come from the first CSV row (saved tests with an uploaded file; the CLI reads the file next to the scenario). The server's target allowlist applies. Limits: 30 s in total, the scenario timeout per step, the first 20 steps, think times and WebSocket hold skipped, body snippets up to 8 KiB of text, at most 4 test requests at once per server.
+Master koşum başlamadan **bir kez** login olur (Locust'taki `test_start` gibi) ve sonucu tüm testler, paketler ve worker'larla paylaşır; `401` gelirse herkes için tek yeniden login yapılır. Login başka bir host'a gidebilir, hesaplar sırayla denenir (kalıcı hatada sıradaki hesap), hiçbir hesap login olamazsa koşum başlamaz ya da net bir hatayla biter. Şifreler YAML'da görünmez. Bir profil her ortam (stage / dev / prod) için kendi login adresini, hesaplarını ve gizli değerlerini tutabilir (`environments` varyantları); koşum ve "Login'i dene" seçilen ortamın bilgileriyle login olur ve her ortamın token'ı ayrı saklanır, stage token'ı dev'de kullanılmaz. Varyantı olmayan profiller aynen çalışır. Ayrıntılar: [docs/auth-profiles.md](docs/auth-profiles.md).
 
-Hints explain the usual reasons a run fails with 100% errors, and what is worth changing: a **redirect to another host or scheme** that was followed (e.g. `https://example.com/` → `https://www.example.com:443/`: every request would make that extra hop, so the hint suggests `base_url: https://www.example.com`), a redirect that was **not allowed** or **loops** (with cookies disabled: enable cookies), a redirect to the same URL that resolved once the cookie came back (information only), a **WAF / bot protection** block (Cloudflare, Akamai, …), **rate limiting** (429), `{{var}}`s that were **sent literally** because nothing defines them, extracts that did not match, failed assertions, and **TLS / DNS / connection** errors in plain words. `goloadtest validate` and the editor's Validation panel also warn about `{{var}}` references that no CSV column, earlier extract or auth variable defines.
+### Test isteği (`goloadtest try`)
 
-In runs, a failing `3xx` of a step with `follow_redirects: false` names its target, e.g. `assert status: got 301, want eq 200 (redirects to https://www.example.com:443/)`.
+Bir run başlatmadan önce TEK bir iterasyon gönderin ve hedefin tam olarak ne cevap verdiğini görün:
 
-## Scheduled tests
+- **Arayüz:** iki editörde de Run / Save yanındaki **Test request** butonu, mevcut (kaydedilmemiş olabilir) senaryoyu gönderir. Bir çekmece her adımı gösterir (status, süre, render edilmiş URL, takip edilen her yönlendirme, gönderilen ve saklanan cookie adları, sırları maskelenmiş header'lar, gövde parçası, extract edilen değişkenler, her assertion) ve en üstte ipuçları verir. Düzeltme öneren ipuçlarında (ör. yeni bir `base_url`) formu düzenleyen bir **Apply** butonu vardır.
+- **CLI:** `goloadtest try [-v] [-json] scenario.yaml` aynı raporu basar; her adım geçtiyse çıkış 0, değilse 1.
+- **API:** `POST /api/tests/try` `{yaml, test_id?}` (bkz. `internal/api/doc.go`).
 
-Plan runs of a saved test: **once** at a date and time, or **recurring**
-(daily, weekdays, chosen weekdays at HH:MM, or any 5-field cron expression
-such as `*/30 8-18 * * 1-5`). Use the **Schedule** button on a test (list or
-editor) or the **Schedules** page; the API is `/api/schedules` (see
-`internal/api/doc.go`).
+Login'i (varsa) ve her adımı sırayla bir kez, bir run ile aynı executor'larla çalıştırır ve run gibi ilk başarısız adımda durur. `{{vars}}` ilk CSV satırından gelir (dosya yüklenmiş kayıtlı testler; CLI senaryonun yanındaki dosyayı okur). Sunucunun hedef allowlist'i uygulanır. Sınırlar: toplam 30 sn, adım başına senaryo timeout'u, ilk 20 adım, think time ve WebSocket bekleme atlanır, gövde parçası en fazla 8 KiB metin, sunucu başına aynı anda en fazla 4 test isteği.
 
-Each schedule can override what a run does, without changing the saved test:
+İpuçları, bir run'ın %100 hatayla başarısız olmasının olağan nedenlerini ve neyin değiştirilmeye değer olduğunu açıklar: takip edilen **başka host'a ya da şemaya yönlendirme** (ör. `https://example.com/` → `https://www.example.com:443/`: her istek bu ek adımı yapar, ipucu `base_url: https://www.example.com` önerir), **izin verilmeyen** ya da **döngüye giren** yönlendirme (cookie'ler kapalıysa: açın), cookie geri gelince çözülen aynı URL'ye yönlendirme (yalnızca bilgi), **WAF / bot koruması** engeli (Cloudflare, Akamai, …), **rate limit** (429), hiçbir şey tanımlamadığı için **olduğu gibi gönderilen** `{{var}}` değerleri, eşleşmeyen extract'lar, başarısız assertion'lar ve sade bir dille **TLS / DNS / bağlantı** hataları. `goloadtest validate` ve editörün Validation paneli de hiçbir CSV sütununun, önceki extract'ın ya da auth değişkeninin tanımlamadığı `{{var}}` referansları için uyarır.
 
-- **Load** — *Scenario load* (as saved), *Scale peak* (keep the stage shape
-  and model, scale every stage so the peak becomes N VUs or N it/s; the unit
-  must match the scenario's model), or *Ramp & hold* (replace the stages with
-  ramp-up → hold → optional ramp-down; VUs selects the closed model, it/s the
-  open model; ramp-up 0 reaches full load within 1 s). The override is applied
-  to a copy of the scenario when the schedule fires and validated like any run;
-  the run's frozen YAML shows exactly what ran.
-- **Workers**, **run label** (default `scheduled: <name>`) and **notes**.
-- **Overlap** — when another run is active on the server: *skip* this
-  occurrence (default) or *wait* up to N minutes (default 30) and then run it
-  (or record it as skipped).
+Run'larda, `follow_redirects: false` olan bir adımın başarısız `3xx` yanıtı hedefini yazar, ör. `assert status: got 301, want eq 200 (redirects to https://www.example.com:443/)`.
 
-Runs started by a schedule carry `schedule_id` and show a **scheduled** badge
-linking back to it. *Run now* starts a run with the schedule's settings
-immediately (it ignores timing and the overlap policy).
+### Ortamlar (dev / stage / prod ...)
 
-A schedule can also run a **test suite** instead of a single test: switch the
-dialog's target to *Suite* and pick one. Each occurrence starts a suite run
-(label default `scheduled: <name>`; the schedule's last result links to
-`/suite-runs/{id}`). Suite schedules have no load override or workers — every
-test in the suite uses the load set in the suite — and the overlap policy
-considers active suite runs as well as active runs. *Run now* on a suite
-schedule answers `201 {"suite_run": ...}`. Deleting the suite deletes its
-schedules.
+Testler **temel ortam** (stage) için yazılır. Aynı testi başka bir ortamda çalıştırmak için testi kopyalamanız gerekmez: **Çalıştır** diyaloğunun en üstündeki **Ortam** seçeneğinden ortamı seçin (varsayılan: stage). Kayıtlı test hiç değişmez.
 
-Semantics worth knowing:
+- **Ayarlar → Ortamlar** (superadmin): anahtar/değer tablosu. Satırlar anahtarlar (ör. `api`, `web`, `lang`), sütunlar ortamlar (stage, dev, prod, finance...). Her hücre o ortamdaki değerdir. Anahtar türleri:
+  - **Adres (url):** yalnızca şema + host, ör. `api` = stage'de `https://api.stage.example.com`, dev'de `https://api.dev.example.com`.
+  - **Değer (text):** dil, id, bayrak gibi serbest metin.
+- **Testte kullanım:** `{{env.ANAHTAR}}`, ör. `base_url: "{{env.api}}"` ya da `path: "/x?lang={{env.lang}}"`. Koşum başlarken seçilen ortamın değeri yazılır. Tanımsız anahtar ya da o ortamda boş değer varsa koşum başlamaz.
+- **Eski testler:** stage adresini doğrudan yazan testler de çalışır: stage dışı bir ortamda, aynı satırdaki adres kullanılır.
+- **Güvenlik:** Temel olmayan bir ortamda, testin gideceği bir adres eşlenmemişse koşum **başlamaz** (diyalog bunu önceden uyarır). Böylece "dev seçtim, stage'e gitti" olmaz. Auth profilinin ortamları **Ayarlar → Auth profilleri**'nden yönetilir: profilin o ortam için sekmesinde hesaplar ve gizli değerler yoksa koşum başlamaz (bkz. [docs/auth-profiles.md](docs/auth-profiles.md#ortamlar)). Sunucunun hedef izin listesi (`GOLOAD_ALLOWED_TARGETS`) ayrıca uygulanır: ortak sunucuda dev adreslerinin de listeye eklenmesi gerekir.
+- **Başlangıçta:** stage (temel, varsayılan), dev (Locust `hosts.py` adresleri, auth profillerinin dev hesapları henüz yok) ve prod (**kapalı**, adresler bilinmiyor) tanımlıdır.
+- Koşum sayfasında ve koşum listesinde ortam rozeti görünür. Koşumun donmuş YAML'ı ortamın değerleriyle oluşmuş adresleri içerir.
+- Değiştirilmeyenler: CSV dosyalarının içeriği ve `{{değişken}}` ile sonradan oluşan adresler. `{{env.*}}` kullanan dosyalar CLI'daki `run`/`try` ile çalışmaz (sunucu gerekir).
+- API: `GET/PUT /api/environments`; koşum başlatırken `POST /api/tests/{id}/runs` gövdesinde `"environment": "dev"`.
+- Henüz yok: test paketi ve zamanlama koşumlarında ortam seçimi, `goloadtest remote run --env`, MCP. Bunlar varsayılan ortamda çalışır. Plan: [docs/environments-plan.md](docs/environments-plan.md).
 
-- **The server must be running at fire time.** Schedules run inside
-  `goloadtest serve`; there is no external cron.
-- **Missed runs are not run late.** An occurrence found more than 1 minute
-  after it was due (e.g. the server was down) is recorded as `missed` and the
-  schedule moves on to its next time. An occurrence that was waiting (queue)
-  when the server stopped is also recorded as `missed`.
-- **Exactly once.** The next fire time is advanced in the database with a
-  compare-and-set before a run starts, so restarts, concurrent edits or two
-  masters on the same Postgres never start an occurrence twice.
-- **One-time schedules** disable themselves after their occurrence (started,
-  skipped, missed or error). Each schedule shows its last result
-  (`started`/`queued`/`skipped`/`missed`/`error`, with a message and a link to
-  the run).
-- **Time zones.** Times are wall-clock times in the schedule's IANA zone
-  (default: your browser's), evaluated with daylight saving time: a time that
-  does not exist on a spring-forward day (e.g. 02:30) fires when the clock
-  jumps (03:00); a time that occurs twice on a fall-back day fires once, at
-  its first occurrence. The dialog previews the next 5 fire times.
-- Deleting a test deletes its schedules; deleting a schedule keeps its runs.
+### Sınır testi (API'nin çöktüğü yükü bulma)
 
-## Test suites
+Sabit bir yükle (ör. 10 VU) test etmek yerine, yükü verilen süre içinde **doğrusal artırıp** hedefin ne zaman bozulduğunu bulur. Hedef bozulunca koşum kendiliğinden durur ve rapor **kırılma noktasını** yazar.
 
-A **suite** groups saved tests (test cases) so they run with one click:
-*Suites → New suite*, add tests in order, pick how they run, then **Run**.
+**Nasıl kullanılır:** Testin **Çalıştır** diyaloğunda **Sınır testi** sekmesini seçin.
 
-- **One after another** (default): each test starts when the previous one
-  has finished, optionally with a pause between them. *Stop on first
-  failure* skips the remaining tests once one fails or errors.
-- **All at once**: every test starts together. They share the load
-  generator's CPU and network, so use workers or sequential mode when you
-  need clean, comparable numbers.
+| Alan | Anlamı |
+|---|---|
+| Başlangıç | Koşumun başladığı yük (varsayılan 1) |
+| Tavan | Yükün çıkabileceği en yüksek değer (varsayılan 200). Kapalı modelde VU, açık modelde it/s |
+| Süre penceresi | Yükün başlangıçtan tavana çıktığı süre (5, 10, 15 dk ya da özel). En az: ısınma + art arda saniye + 5 sn; en çok 2 saat |
 
-Each test runs with its own saved load settings by default and also appears
-under **Runs** with the suite run's label. Per test you can set the worker
-count and a **load override** (the same options as schedules: scale the
-peak, or ramp-up → hold → ramp-down with users or rate), e.g. the same test
-at 10 → 50 → 100 users for a step/capacity test. The override is applied to
-a copy of the scenario; the saved test is not changed and the run's notes
-say it ran with an override. The suite run page shows live status, requests, RPS, p95 and error
-rate per test, with links to each run's report. A suite run passes only if
-every test passed. A deleted test stays listed and is reported as an error
-when the suite runs. Suite runs that were active when the server stopped
-are marked as error on the next start. Once a suite has two finished runs,
-its page shows a **Trend** card: pass rate and p95 per test over the last
-30 runs (click a point to open that run).
+**"Çöktü" ne demek?** Art arda **10 saniye** boyunca şunlardan biri olursa (hepsi diyalogdaki **Çökme kriterleri** altında değiştirilebilir):
+- hata oranı %5'in üstünde,
+- p95 gecikme, ilk 30 saniyedeki (ısınma) p95'in 5 katını ve 200 ms'yi aşıyor (isterseniz mutlak bir p95 sınırı da verilir),
+- hiç yanıt gelmiyor,
+- açık modelde iterasyonlar başlatılamıyor (`max_vus` doldu).
 
-API: `/api/suites` (CRUD), `POST /api/suites/{id}/runs`,
-`GET /api/suite-runs/{id}`, `POST /api/suite-runs/{id}/stop` (see
-`internal/api/doc.go`).
+Isınma bitmeden kırılma ilan edilmez. Tek saniyelik sıçramalar kırılma sayılmaz.
 
-## Running from CI
+**Sonuç (koşum sayfasındaki "Kırılma noktası" kartı):**
 
-`goloadtest remote run` starts a saved test or suite on a GoLoad server, waits for it to finish and exits non-zero when it did not pass, so a pipeline step can gate a deploy. It only needs the server URL and an API token (`serve -token`); the load is generated by the server and its workers, not by the CI machine.
+| Sonuç | Anlamı |
+|---|---|
+| Kırıldı | Son sağlıklı saniyedeki yük (VU ya da it/s), o andaki RPS ve p95, koşumdaki en iyi sağlıklı RPS, ne bozulduğu ve ne zaman |
+| Kırılma görülmedi | Tavana kadar bozulma yok. Tavanı yükseltin ya da pencereyi uzatın |
+| Üretici doydu | Kırılma anında yük üreticinin CPU'su %80'in üstündeydi: bulunan sayı hedefin değil üreticinin sınırı olabilir. Worker ekleyip yeniden koşun |
+| Durduruldu | Koşum elle durduruldu; o ana kadarki en yüksek sağlıklı yük gösterilir |
+
+Notlar:
+- Kırılma tespit edilince koşum **başarılı** biter (durduruldu sayılmaz). Testin eşikleri bu modda yalnızca raporlanır, koşumu fail etmez; baseline regresyon kuralları atlanır.
+- Yalnızca tek test koşumu içindir. Zamanlamalarda ve test paketlerinde kullanılamaz.
+- Login uç noktalarında kullanmayın: stage IP bazlı captcha uygulayabilir ve ölçtüğünüz şey API değil captcha olur. Paylaşılan ortamlarda tavanı ve süreyi dikkatli seçin.
+- API: `POST /api/tests/{id}/runs` gövdesinde `load: {"mode":"stress","users":200,"from":1,"window_ms":300000,"stress":{...}}` (açık model için `users` yerine `rate`). Sonuç `summary.breakpoint` alanındadır. Ayrıntı ve tasarım: [docs/stress-test-plan.md](docs/stress-test-plan.md).
+- Sonuç kartındaki RPS ve p95, son 5 saniyenin ortalaması ve medyanıdır; tek saniyelik bir tepe "en iyi RPS" olarak gösterilmez.
+- Henüz yok: MCP `start_run` parametresi, `goloadtest remote run` bayrağı ve karşılaştırma raporlarında kırılma noktası.
+
+## Zamanlanmış testler
+
+Kayıtlı bir testin run'larını planlayın: bir tarih ve saatte **bir kez** ya da **tekrarlı** (her gün, hafta içi, seçilen günlerde HH:MM'de ya da `*/30 8-18 * * 1-5` gibi 5 alanlı herhangi bir cron ifadesi). Bir testteki (liste ya da editör) **Schedule** butonunu ya da **Schedules** sayfasını kullanın; API `/api/schedules` (bkz. `internal/api/doc.go`).
+
+Her schedule, kayıtlı testi değiştirmeden bir run'ın ne yapacağını değiştirebilir:
+
+- **Yük** — *Scenario load* (kaydedildiği gibi), *Scale peak* (stage şeklini ve modeli koru, her stage'i tepe N VU ya da N it/s olacak şekilde ölçekle; birim senaryonun modeliyle eşleşmeli) ya da *Ramp & hold* (stage'leri ramp-up → hold → isteğe bağlı ramp-down ile değiştir; VU kapalı modeli, it/s açık modeli seçer; ramp-up 0, 1 sn içinde tam yüke ulaşır). Override, schedule tetiklendiğinde senaryonun bir kopyasına uygulanır ve her run gibi doğrulanır; run'ın donmuş YAML'ı tam olarak neyin çalıştığını gösterir.
+- **Workers**, **run etiketi** (varsayılan `scheduled: <name>`) ve **notlar**.
+- **Çakışma** — sunucuda başka bir run aktifken: bu tekrarı *atla* (varsayılan) ya da N dakikaya kadar (varsayılan 30) *bekle* ve sonra çalıştır (ya da atlandı olarak kaydet).
+
+Bir schedule'ın başlattığı run'lar `schedule_id` taşır ve ona bağlanan bir **scheduled** rozeti gösterir. *Run now*, schedule'ın ayarlarıyla hemen bir run başlatır (zamanlamayı ve çakışma kuralını yok sayar).
+
+Bir schedule tek bir test yerine bir **test suite** de çalıştırabilir: diyalogda hedefi *Suite* yapıp birini seçin. Her tekrar bir suite run başlatır (etiket varsayılan `scheduled: <name>`; schedule'ın son sonucu `/suite-runs/{id}` adresine bağlanır). Suite schedule'larında yük override'ı ya da worker yoktur (suite'teki her test suite'te tanımlı yükü kullanır) ve çakışma kuralı aktif run'ların yanında aktif suite run'larını da dikkate alır. Bir suite schedule'ında *Run now* `201 {"suite_run": ...}` döndürür. Suite'i silmek schedule'larını da siler.
+
+Bilinmesi gerekenler:
+
+- **Tetiklenme anında sunucu çalışıyor olmalı.** Schedule'lar `goloadtest serve` içinde çalışır; harici cron yoktur.
+- **Kaçırılan run'lar geç çalıştırılmaz.** Zamanından 1 dakikadan fazla sonra fark edilen bir tekrar (ör. sunucu kapalıydı) `missed` olarak kaydedilir ve schedule bir sonraki zamanına geçer. Sunucu durduğunda bekleyen (kuyruktaki) bir tekrar da `missed` olarak kaydedilir.
+- **Tam olarak bir kez.** Bir run başlamadan önce bir sonraki tetiklenme zamanı veritabanında compare-and-set ile ilerletilir; böylece yeniden başlatmalar, eşzamanlı düzenlemeler ya da aynı veritabanındaki iki master bir tekrarı asla iki kez başlatmaz.
+- **Tek seferlik schedule'lar** tekrarlarından sonra (started, skipped, missed ya da error) kendilerini devre dışı bırakır. Her schedule son sonucunu gösterir (`started`/`queued`/`skipped`/`missed`/`error`, bir mesaj ve run bağlantısıyla).
+- **Saat dilimleri.** Saatler schedule'ın IANA dilimindeki duvar saatidir (varsayılan: tarayıcınızınki) ve yaz saati uygulamasıyla değerlendirilir: ileri alınan günde var olmayan bir saat (ör. 02:30) saatin atladığı anda (03:00) tetiklenir; geri alınan günde iki kez yaşanan bir saat ilk geldiğinde bir kez tetiklenir. Diyalog sonraki 5 tetiklenme zamanını önizler.
+- Bir testi silmek schedule'larını siler; bir schedule'ı silmek run'larını korur.
+
+## Test suite'leri
+
+Bir **suite**, kayıtlı testleri (test case'leri) tek tıkla çalışacak şekilde gruplar: *Suites → New suite*, testleri sırayla ekleyin, nasıl çalışacaklarını seçin, sonra **Run**.
+
+- **Sırayla** (varsayılan): her test bir öncekinin bitmesiyle başlar, isteğe bağlı aralarında bekleme olur. *Stop on first failure*, bir test fail ya da error olunca kalanları atlar.
+- **Hepsi birden**: tüm testler birlikte başlar. Yük üreticisinin CPU'sunu ve ağını paylaşırlar; temiz, karşılaştırılabilir sayılar istiyorsanız worker ya da sıralı mod kullanın.
+
+Her test varsayılan olarak kendi kayıtlı yük ayarlarıyla çalışır ve suite run'ın etiketiyle **Runs** altında da görünür. Test başına worker sayısı ve bir **yük override'ı** (schedule'larla aynı seçenekler: tepeyi ölçekle ya da kullanıcı veya hızla ramp-up → hold → ramp-down) verilebilir; ör. kademe/kapasite testi için aynı test 10 → 50 → 100 kullanıcıyla. Override senaryonun bir kopyasına uygulanır; kayıtlı test değişmez ve run'ın notları override ile çalıştığını yazar. Suite run sayfası test başına canlı durumu, istekleri, RPS, p95 ve hata oranını, her run'ın raporuna bağlantılarla gösterir. Bir suite run ancak her test geçtiyse geçer. Silinmiş bir test listede kalır ve suite çalıştığında error olarak raporlanır. Sunucu durduğunda aktif olan suite run'lar bir sonraki açılışta error olarak işaretlenir. Bir suite'in iki biten run'ı olunca sayfasında bir **Trend** kartı görünür: son 30 run'da test başına geçme oranı ve p95 (bir noktaya tıklayınca o run açılır).
+
+API: `/api/suites` (CRUD), `POST /api/suites/{id}/runs`, `GET /api/suite-runs/{id}`, `POST /api/suite-runs/{id}/stop` (bkz. `internal/api/doc.go`).
+
+## CI'dan çalıştırma
+
+`goloadtest remote run`, bir GoLoad sunucusunda kayıtlı bir testi ya da suite'i başlatır, bitmesini bekler ve geçmediyse sıfırdan farklı bir kodla çıkar; böylece bir pipeline adımı deploy'u durdurabilir. Yalnızca sunucu URL'si ve bir API token'ı gerekir; yükü CI makinesi değil, sunucu ve worker'ları üretir.
 
 ```
-export GOLOAD_TOKEN=...            # or --token (flags show up in ps)
+export GOLOAD_TOKEN=...            # ya da --token (flag'ler ps'te görünür)
 goloadtest remote run --server https://goload.example.com --suite post-deploy \
     --label "$GIT_SHA" --junit junit.xml --json suite-run.json
 goloadtest remote run --server ... --test "checkout" --workers 3
 ```
 
-- `--test` / `--suite` take a name (exact match) or an id. An ambiguous or unknown name is rejected with the matching ids or the closest names (exit 2). `--workers` applies to `--test` only.
-- Progress is a live line on a terminal and a plain line every 10 s otherwise. The end shows a table per test (status, requests, rps, p95, error rate, failed thresholds) and the run URL.
-- `--junit FILE` writes JUnit XML: one `<testsuite>` named after the test or suite, one `<testcase>` per test. Failed thresholds become `<failure message="p95_ms lt 500 (actual 950)">`; error/stopped tests are `<error>`, skipped ones `<skipped>`. `<system-out>` holds the key metrics and the run URL. `--json FILE` writes the final run or suite run as the API returns it.
-- `--timeout` (default 30m) and Ctrl+C / SIGTERM stop the remote run (`POST .../stop`) before exiting 3; `--no-stop-on-cancel` leaves it running. `--poll` sets the poll interval (default 2s).
-- Each request has a 30 s timeout. Polls are retried on network errors and 502/503/504/429, so a short blip does not fail the run. The token is only sent as `Authorization: Bearer` and is never printed.
+- `--test` / `--suite` bir ad (tam eşleşme) ya da id alır. Belirsiz ya da bilinmeyen bir ad, eşleşen id'ler ya da en yakın adlarla reddedilir (çıkış 2). `--workers` yalnızca `--test` için geçerlidir.
+- İlerleme, terminalde canlı bir satır, aksi halde 10 sn'de bir düz satırdır. Sonunda test başına bir tablo (status, istekler, rps, p95, hata oranı, başarısız eşikler) ve run URL'si gösterilir.
+- `--junit FILE` JUnit XML yazar: test ya da suite adında bir `<testsuite>`, test başına bir `<testcase>`. Başarısız eşikler `<failure message="p95_ms lt 500 (actual 950)">` olur; error/stopped testler `<error>`, atlananlar `<skipped>`. `<system-out>` temel metrikleri ve run URL'sini içerir. `--json FILE` son run'ı ya da suite run'ı API'nin döndürdüğü haliyle yazar.
+- `--timeout` (varsayılan 30m) ve Ctrl+C / SIGTERM, 3 ile çıkmadan önce uzak run'ı durdurur (`POST .../stop`); `--no-stop-on-cancel` çalışır halde bırakır. `--poll` yoklama aralığını ayarlar (varsayılan 2s).
+- Her isteğin 30 sn timeout'u vardır. Yoklamalar ağ hatalarında ve 502/503/504/429'da tekrar denenir; kısa bir kesinti run'ı fail etmez. Token yalnızca `Authorization: Bearer` olarak gönderilir ve asla basılmaz.
 
-Exit codes: 0 passed, 1 a threshold failed or a suite test did not pass, 2 usage or unknown/ambiguous name, 3 error, stopped, timeout, server unreachable or start rejected (the API message and details are printed).
+Çıkış kodları: 0 geçti, 1 bir eşik başarısız ya da bir suite testi geçmedi, 2 kullanım hatası ya da bilinmeyen/belirsiz ad, 3 error, stopped, timeout, sunucuya ulaşılamadı ya da başlatma reddedildi (API mesajı ve ayrıntıları basılır).
 
-[`examples/ci/github-actions.yml`](examples/ci/github-actions.yml) runs a suite, uploads the JUnit file as an artifact and publishes a test report. `actions/checkout` and `actions/setup-go` are pinned to the same commit SHAs as this repo's CI; `actions/upload-artifact` and `dorny/test-reporter` use major version tags, because no verified SHAs were available when the example was written. Pin them to SHAs if your policy requires it.
+[`examples/ci/github-actions.yml`](examples/ci/github-actions.yml) bir suite çalıştırır, JUnit dosyasını artifact olarak yükler ve bir test raporu yayınlar. `actions/checkout` ve `actions/setup-go` bu repo'nun CI'ı ile aynı commit SHA'larına sabitlenmiştir; `actions/upload-artifact` ve `dorny/test-reporter` major sürüm etiketleri kullanır, çünkü örnek yazılırken doğrulanmış SHA'lar yoktu. Politikanız gerektiriyorsa bunları da SHA'lara sabitleyin.
 
-## AI agents (MCP)
+## Yapay zekâ ajanları (MCP)
 
-`goloadtest mcp` runs an MCP server (stdio) so AI agents such as Claude Code, Kiro and Cursor can draft, try, save and run load tests on a GoLoad server and explain the results in plain words. It talks to the REST API with a bearer token; load is still generated by the server and its workers. Runs are capped and only start after the user confirms.
+`goloadtest mcp` bir MCP sunucusu (stdio) çalıştırır; böylece Claude Code, Kiro ve Cursor gibi yapay zekâ ajanları bir GoLoad sunucusunda yük testi taslağı hazırlayabilir, deneyebilir, kaydedebilir, çalıştırabilir ve sonuçları sade bir dille açıklayabilir. REST API ile bearer token üzerinden konuşur; yükü yine sunucu ve worker'ları üretir. Run'lar sınırlıdır ve yalnızca kullanıcı onayladıktan sonra başlar.
 
 ```
 export GOLOAD_TOKEN=...
 claude mcp add goload -e GOLOAD_TOKEN="$GOLOAD_TOKEN" -- goloadtest mcp --server https://goload.internal.example
 ```
 
-Use `--read-only` to hide every tool that changes anything. To let remote agents connect by URL instead, start the server with `serve -mcp` (endpoint `/mcp`; the caller's bearer token is forwarded to the API). Setup for each client, security notes and the tool list: [`docs/mcp.md`](docs/mcp.md); config examples in [`examples/mcp/`](examples/mcp/).
+Bir şeyi değiştiren her aracı gizlemek için `--read-only` kullanın. Uzak ajanların URL ile bağlanması için sunucuyu `serve -mcp` ile başlatın (uç nokta `/mcp`; çağıranın bearer token'ı API'ye iletilir). İstemci bazında kurulum, güvenlik notları ve araç listesi: [`docs/mcp.md`](docs/mcp.md); yapılandırma örnekleri [`examples/mcp/`](examples/mcp/) altında.
 
-## Notifications
+## Bildirimler
 
-GoLoad can post to Slack or to any webhook when a run or a suite run finishes
-(**Notifications** page in the UI, or `/api/notifications`).
+GoLoad bir run ya da suite run bittiğinde Slack'e ya da herhangi bir webhook'a mesaj gönderebilir (**Settings → Notifications**, ya da `/api/notifications`). Üç kanal tipi var:
 
-**Slack:** create an [incoming webhook](https://api.slack.com/messaging/webhooks)
-for the channel you want, then add a channel of type *Slack* and paste the
-`https://hooks.slack.com/services/...` URL. **Webhook:** any `https://` endpoint;
-it receives `{"event": "run_finished", "run": {...}}` (the run without its YAML)
-or `{"event": "suite_finished", "suite_run": {...}}`. Use *Send test* to check a
-channel.
+| Tip | Ne gönderir | Gerekenler |
+|---|---|---|
+| **Slack webhook** | Kısa özet, run ve run report bağlantıları | Bir [incoming webhook](https://api.slack.com/messaging/webhooks) URL'si (`https://hooks.slack.com/services/...`) |
+| **Slack app + HTML report** | Kısa özet, bağlantılar ve **HTML raporu dosya olarak** | Bir Slack App'in bot token'ı (`xoxb-…`) ve kanal ID'si (`C0123…`) |
+| **Webhook** | `{"event": "run_finished", "run": {...}}` (YAML'sız run) ya da `{"event": "suite_finished", "suite_run": {...}}` | Herhangi bir `https://` uç noktası |
 
-- **Events:** `run_finished` (passed, failed, stopped or error) and
-  `suite_finished`. Runs started by a suite also send `run_finished`, in
-  addition to the suite's own `suite_finished`; subscribe a channel to
-  `suite_finished` only if you want one message per suite.
-- **Only failures:** send only when the status is `failed` or `error`. A
-  `stopped` run is not a failure.
-- **Links:** start the server with `-public-url https://goload.example.com` (or
-  `GOLOAD_PUBLIC_URL`) to add a link to the run or suite run in Slack
-  messages. Without it, messages have no link.
-- **The URL is a secret.** The API and UI only show a masked form
-  (`https://hooks.slack.com/…a1b2`), it is never logged, and editing a channel
-  with an empty URL keeps the stored one. `http://` is accepted only for
-  `localhost` / `127.0.0.1`.
-- Delivery is asynchronous and never slows a run: 10 s timeout per request, two
-  retries with backoff on network errors and 5xx answers, none on 4xx.
+Bir kanalı denemek için *Send test* kullanın.
 
-## How it measures
+**Elle gönderme:** biten bir run'ın sayfasında ve Run report sayfasında **Send to Slack** butonu, run'ı seçilen kanala hemen gönderir (Slack app kanallarında HTML rapor ekli). Kanalın olay ve "only failures" filtreleri bu durumda uygulanmaz; kapalı (disabled) kanallar listelenmez. `run` yetkisi olan herkes (member'lar dahil) gönderebilir; kanalları yalnızca superadmin'ler ekler ve düzenler. Her gönderim audit log'a yazılır (`run.sent`). Aynı sayfalardaki **Download report** butonu aynı HTML raporu indirir.
 
-- **Open model (default).** The target is iterations per second. Arrival times come from the integral of the ramp, so there is no drift. When `max_vus` iterations are already in flight, a new arrival is dropped and counted, never queued.
-- **Closed model.** The target is the number of virtual users looping the steps.
-- **Coordinated omission.** Latency of an iteration's first step is measured from its *scheduled* start, not from when it was sent.
-- **Virtual users keep cookies.** Closed model: one cookie jar per virtual user for the whole run. Open model: each iteration is a new visitor with an empty jar. Turn off with `target.cookies: false`. See [Cookies and redirects](#cookies-and-redirects).
-- **Redirects are followed** (up to 10 hops). A step counts as one request: its status is the final one and its latency spans the whole chain, so a step that is redirected on every request measures two round trips. Use `follow_redirects: false` on a step (or the target) to measure the 3xx itself.
-- **Percentiles.** Each worker sends HDR histograms every second. The master merges them; percentiles are never averaged.
-- **Errors.** HTTP 400 and above (of the final response) counts as an error unless the step asserts on status explicitly.
-- **Error groups.** Every failure is counted in a group keyed by step, status and a *normalized* message (at most 100 groups per run, then one "other errors" group). Request-specific parts are replaced so that one cause stays one group: UUIDs become `{uuid}`, long hex/base64 tokens `{id}`, numbers of 4+ digits `{n}` (`status 503` is kept), long durations `{dur}`, timestamps `{ts}`, URL path numbers `{n}`, query values `{v}` (keys kept), and the ephemeral local port in `127.0.0.1:54321->…` `{port}`. Each group keeps its first raw message as an example: the UI shows it under "Show example" and copies it.
-- **Self-check.** Generator CPU is reported. A run gets a warning if it reaches 80%, because latency may then come from the generator instead of the target.
+**Slack App kurulumu** (Slack yöneticisi bir kez yapar):
+1. <https://api.slack.com/apps> → *Create New App* → *From scratch*; bir ad (ör. `GoLoad`) ve workspace seçin.
+2. *OAuth & Permissions* → *Bot Token Scopes*: `files:write` ve `chat:write` ekleyin.
+3. *Install to Workspace* ile kurun ve *Bot User OAuth Token*'ı (`xoxb-…`) kopyalayın.
+4. Slack'te raporların gideceği kanalda `/invite @GoLoad` yazarak botu kanala ekleyin.
+5. Kanal ID'si: kanal adına tıklayın → *About*; en altta `C…` ile başlar.
+6. GoLoad'da **Settings → Notifications → New channel → Slack app + HTML report**; kanal ID'sini ve token'ı girin, sonra *Send test*.
 
-Measured in this repo's environment (local target):
-- Single node held a 2000 rps target at 1998–2003 rps.
-- Three workers held 600 it/s × 2 steps at 1189–1211 req/s, for 36,000/36,000 requests.
+Sık hatalar: `not_in_channel` (bot kanala davet edilmemiş), `invalid_auth` (token yanlış ya da iptal edilmiş), `missing_scope` (2. adımdaki yetkiler eksik; ekledikten sonra app'i yeniden kurun). Rapor üretilemezse mesaj dosyasız gider ve bunu belirtir.
 
-## Distributed mode
+- **Olaylar:** `run_finished` (passed, failed, stopped ya da error) ve `suite_finished`. Bir suite'in başlattığı run'lar, suite'in kendi `suite_finished` mesajına ek olarak `run_finished` da gönderir; suite başına tek mesaj istiyorsanız kanalı yalnızca `suite_finished`'a abone edin.
+- **Yalnızca hatalar:** yalnızca durum `failed` ya da `error` olduğunda gönder. `stopped` bir run hata sayılmaz.
+- **Bağlantılar:** Slack mesajlarına run, run report ve suite run bağlantısı eklemek için **Settings → General**'da public URL'yi girin ya da sunucuyu `-public-url https://goload.example.com` (`GOLOAD_PUBLIC_URL`) ile başlatın. Bu olmadan mesajlarda bağlantı olmaz.
+- **URL ve token birer sırdır.** API ve arayüz yalnızca maskelenmiş hallerini gösterir (`https://hooks.slack.com/…a1b2`, `xoxb-…a1b2`), asla log'a yazılmazlar ve boş bırakılarak düzenlenen bir kanal saklanan değeri korur. `GOLOAD_SECRET_KEY` tanımlıysa veritabanında şifreli saklanırlar. `http://` yalnızca `localhost` / `127.0.0.1` için kabul edilir.
+- Gönderim asenkrondur ve bir run'ı asla yavaşlatmaz: istek başına 10 sn timeout, ağ hatalarında ve 5xx yanıtlarında backoff ile iki tekrar, 4xx'te tekrar yok.
 
-Workers dial the master over gRPC (`proto/cluster.proto`) and keep one stream open, so workers need no inbound ports. For each run the master:
-1. splits the load exactly across workers (including ramps);
-2. partitions `unique` CSV rows so no row is used twice;
-3. starts all workers at the same instant;
-4. merges each second once all workers have reported it (stragglers get 2 s).
+## Nasıl ölçer
 
-A lost worker produces a warning, and the run continues with the rest. Workers reconnect automatically after a master restart. Runs that were active during a restart are marked `error`.
+- **Açık model (varsayılan).** Hedef saniyedeki iterasyon sayısıdır. Varış zamanları ramp'in integralinden gelir, bu yüzden kayma olmaz. `max_vus` iterasyon zaten uçuştayken yeni bir varış kuyruğa alınmaz, düşürülür ve sayılır.
+- **Kapalı model.** Hedef, adımları döngüyle çalıştıran sanal kullanıcı sayısıdır.
+- **Coordinated omission.** Bir iterasyonun ilk adımının gecikmesi gönderildiği andan değil, *planlanan* başlangıcından ölçülür.
+- **Sanal kullanıcılar eş zamanlı başlamaz.** Kapalı modelde her sanal kullanıcının ilk isteği, testteki en uzun `think_time` süresine yayılan düzgün aralıklı bir gecikmeyle başlar. Gecikme olmazsa sabit bekleme süresi yüzünden sanal kullanıcılar kendiliğinden gruplaşır ve RPS, her bekleme periyodunda tepe-çukur şeklinde dalgalanır (ortalama doğru kalır, anlık değerler yanıltır). Bu davranıştan önce alınmış koşumların ilk saniyeleri, sonrakilerle birebir karşılaştırılamaz. Bekleme süresi olmayan testler etkilenmez. Bekleme süresini sabit (`think_time: 3s`) ya da rastgele bir aralık olarak (`think_time: 1s-5s`) verebilirsiniz; aralıkta adım her çalıştığında iki sınır arasında rastgele bir süre seçilir (Locust'taki `between(1, 5)` gibi) ve sanal kullanıcılar birbirinden daha da bağımsız ilerler.
+- **RPS grafikleri iki çizgi gösterir:** ham saniyelik değer ve son 5 saniyenin ortalaması. Tek bir saniye iki istek dalgası ya da hiç istek içerebilir. "Tepe RPS" de tek bir saniyenin değil, en iyi 5 saniyelik ortalamanın değeridir (Locust da son 10 saniyenin ortalamasını gösterir).
+- **Sanal kullanıcılar cookie tutar.** Kapalı model: tüm run boyunca sanal kullanıcı başına bir cookie kavanozu. Açık model: her iterasyon boş kavanozlu yeni bir ziyaretçi. `target.cookies: false` ile kapatılır. Bkz. **Cookie'ler ve yönlendirmeler**.
+- **Yönlendirmeler takip edilir** (en fazla 10 adım). Bir adım tek istek sayılır: status'ü son yanıtınkidir ve gecikmesi tüm zinciri kapsar; yani her istekte yönlendirilen bir adım iki gidiş-dönüş ölçer. 3xx'in kendisini ölçmek için adımda (ya da target'ta) `follow_redirects: false` kullanın.
+- **Yüzdelikler.** Her worker saniyede bir HDR histogram gönderir. Master bunları birleştirir; yüzdelikler asla ortalanmaz.
+- **Hatalar.** Adım status üzerinde açıkça assertion yapmadıkça HTTP 400 ve üzeri (son yanıtın) hata sayılır.
+- **Hata grupları.** Her hata adım, status ve *normalize edilmiş* mesajdan oluşan bir grupta sayılır (run başına en fazla 100 grup, sonra tek bir "other errors" grubu). Bir nedenin tek grup kalması için isteğe özgü kısımlar değiştirilir: UUID'ler `{uuid}`, uzun hex/base64 token'lar `{id}`, 4+ haneli sayılar `{n}` (`status 503` korunur), uzun süreler `{dur}`, zaman damgaları `{ts}`, URL yolundaki sayılar `{n}`, query değerleri `{v}` (anahtarlar korunur) ve `127.0.0.1:54321->…` içindeki geçici yerel port `{port}`. Her grup ilk ham mesajını örnek olarak tutar: arayüz bunu "Show example" altında gösterir ve kopyalar.
+- **Öz kontrol.** Üretici CPU'su raporlanır. %80'e ulaşan bir run uyarı alır, çünkü gecikme o zaman hedeften değil üreticiden geliyor olabilir.
 
-How the number of workers is chosen:
-- `workers <= 1` with no remote workers connected: the run executes inside the master (single-node mode).
-- More workers than are idle: the master launches them through the AWS provisioner when one is configured, and terminates them afterwards.
+Bu repo'nun ortamında ölçülenler (yerel hedef):
+- Tek düğüm 2000 rps hedefini 1998–2003 rps'te tuttu.
+- Üç worker 600 it/s × 2 adımı 1189–1211 req/s'de tuttu; 36.000/36.000 istek.
 
-## Security
+## Güvenlik
 
-See [docs/security.md](docs/security.md). In short:
-- `serve` refuses to start without a target allowlist; redirects to hosts that are not on it are not followed.
-- `GOLOAD_TOKEN` protects the API and UI.
-- `GOLOAD_WORKER_TOKEN` protects the worker port.
+Bkz. [docs/security.md](docs/security.md). Kısaca:
+- `serve`, hedef allowlist'i olmadan başlamaz; allowlist'te olmayan hostlara yönlendirmeler takip edilmez.
+- `GOLOAD_TOKEN` API'yi ve arayüzü korur.
+- `GOLOAD_WORKER_TOKEN` worker portunu korur.
+- İlk superadmin, kullanıcı tablosu boşsa `GOLOAD_ADMIN_EMAIL` (varsayılan `admin@goload.local`) ve `GOLOAD_ADMIN_PASSWORD` ile oluşturulur. Parola verilmezse rastgele bir parola üretilir ve stderr'e bir kez yazılır; yerleşik bir varsayılan parola yoktur.
+- Kendi hesabını açma (self sign-up) varsayılan olarak kapalıdır; superadmin'ler kullanıcıları **Settings → Users** sayfasından ekler. `GOLOAD_REGISTER_DOMAINS=sirket.com,diger.sirket.com` yalnızca bu e-posta domainleri için açar, `*` herkes için (`make serve` yerel geliştirme için `*` kullanır).
+- Kullanıcı girişleri, ayar değişiklikleri, kullanıcı ve token işlemleri audit log'a yazılır (**Settings → Activity**).
+- **Settings → Data cleanup** içindeki tam sıfırlama varsayılan olarak kapalıdır; yalnızca `GOLOAD_ALLOW_RESET=1` (veya `serve -allow-reset`) ile açılır, `make serve` yerel geliştirme için açar.
 
-### API tokens and audit
+### API token'ları ve audit
 
-`serve -token` is the **master token**: it has the `admin` scope and is meant for you and for creating other tokens. For CI jobs and AI agents create a **scoped API token** instead, so each one can be limited and revoked on its own (requires `serve -token`; with auth disabled `/api/tokens` answers 409):
+`serve -token` **master token**'dır: `admin` yetkisine sahiptir ve sizin ve diğer token'ları oluşturmanız içindir. CI işleri ve yapay zekâ ajanları için bunun yerine **yetkisi sınırlı bir API token'ı** oluşturun; böylece her biri ayrı ayrı sınırlanabilir ve iptal edilebilir (`serve -token` gerekir; auth kapalıyken `/api/tokens` 409 döndürür):
 
 ```
 curl -X POST -H "Authorization: Bearer $MASTER" -H 'Content-Type: application/json' \
-  https://goload.example.com/api/tokens -d '{"name":"kiro-hakan","scope":"run","expires_in_days":90}'
-# {"token":{"id":"…","name":"kiro-hakan","scope":"run","prefix":"glt_AbCd",…},"secret":"glt_AbCd…"}
+  https://goload.example.com/api/tokens -d '{"name":"kiro-user","scope":"run","expires_in_days":90}'
+# {"token":{"id":"…","name":"kiro-user","scope":"run","prefix":"glt_AbCd",…},"secret":"glt_AbCd…"}
 ```
 
-The `secret` is shown **once**; only its SHA-256 and the first 8 characters (`prefix`, to recognise it) are stored. Use it exactly like the master token (`Authorization: Bearer glt_…`, or `GOLOAD_TOKEN` for `remote run` and `mcp`; the SSE stream also accepts `?access_token=`). `expires_in_days` is optional (0 = never, at most 365); an expired token is rejected with 401. Revoke with `DELETE /api/tokens/{id}`, which takes effect immediately; `GET /api/tokens` lists tokens with `last_used_at`, and `GET /api/me` tells a caller who it is authenticated as.
+`secret` **bir kez** gösterilir; yalnızca SHA-256'sı ve ilk 8 karakteri (`prefix`, tanımak için) saklanır. Master token gibi kullanın (`Authorization: Bearer glt_…`, ya da `remote run` ve `mcp` için `GOLOAD_TOKEN`; SSE stream'i `?access_token=` de kabul eder). `expires_in_days` isteğe bağlıdır (0 = hiç, en fazla 365); süresi dolmuş token 401 ile reddedilir. `DELETE /api/tokens/{id}` ile iptal edin, hemen geçerli olur; `GET /api/tokens` token'ları `last_used_at` ile listeler, `GET /api/me` çağıranın kim olarak doğrulandığını söyler.
 
-| Scope | Allows |
+| Yetki | İzin verdikleri |
 | --- | --- |
-| `read` | every `GET`, plus `POST /api/validate` and `POST /api/schedules/preview` |
-| `run` | `read` + try a test, start and stop runs, start and stop suite runs, schedule run-now |
-| `write` | `run` + every other change: tests, files, run labels and deletes, baselines, suites, schedules, notification channels |
-| `admin` | everything, including `/api/tokens` (the master token) |
+| `read` | her `GET`, ayrıca `POST /api/validate` ve `POST /api/schedules/preview` |
+| `run` | `read` + test isteği, run başlatma ve durdurma, suite run başlatma ve durdurma, schedule run-now |
+| `write` | `run` + diğer tüm değişiklikler: testler, dosyalar, run etiketleri ve silmeler, baseline'lar, suite'ler, schedule'lar, bildirim kanalları |
+| `admin` | her şey, `/api/tokens` ve `/api/users` dahil (master token) |
 
-A request above a token's scope is answered with 403 (`this token has scope "read"; "run" is needed`). Runs and suite runs record who started them in `started_by`, shown in the API and in Slack/webhook notifications: `admin` (master token), `token:<name>`, `schedule:<schedule name>` for timed schedule fires (a manual *run now* records the caller), and empty when auth is disabled or for runs from before this feature.
+Token'ın yetkisini aşan bir istek 403 ile cevaplanır (`this token has scope "read"; "run" is needed`). Run'lar ve suite run'lar onları kimin başlattığını `started_by` alanına yazar; API'de ve Slack/webhook bildirimlerinde görünür: `admin` (master token), `token:<name>`, zamanlanmış tetiklenmeler için `schedule:<schedule name>` (elle *run now* çağıranı kaydeder); auth kapalıyken ya da bu özellikten önceki run'larda boştur.
 
-## Development
+## Geliştirme
 
 ```bash
 make test                                    # go test -race ./...
-GOLOAD_TEST_DSN='postgres://...' make test   # also runs the store suite on Postgres (SQLite always runs)
-cd web && pnpm mock & pnpm dev               # UI against a mock API on :8080
-make proto                                   # regenerate gRPC code (needs protoc)
-scripts/compare-k6.sh http://target/health 200 60s   # accuracy check vs k6
+cd web && pnpm mock & pnpm dev               # arayüz, :8080'deki mock API'ye karşı
+make proto                                   # gRPC kodunu yeniden üret (protoc gerekir)
+scripts/compare-k6.sh http://target/health 200 60s   # k6'ya karşı doğruluk kontrolü
 ```
 
-| Package | Responsibility |
+| Paket | Sorumluluk |
 |---|---|
-| `internal/scenario` | YAML parse, defaults, validation, `{{var}}` rendering |
-| `internal/data` | CSV feeder (sequential / random / unique) |
-| `internal/engine` | Open and closed load models |
-| `internal/protocol/httpx`, `wsx`, `executor` | HTTP and WebSocket steps, extract and assert |
-| `internal/metrics` | Sharded HDR collector, merge, thresholds |
-| `internal/runner` | Run lifecycle: local or distributed, persistence, live fan-out |
-| `internal/cluster` | gRPC master and worker, load split, per-second merge |
-| `internal/provision` | AWS spot worker launch and terminate |
-| `internal/store` | SQLite (default), Postgres and in-memory stores, migrations |
-| `internal/api` | REST API, SSE live stream, embedded UI |
-| `internal/allowlist` | Target allowlist |
-| `web/` | React + TypeScript UI |
+| `internal/scenario` | YAML ayrıştırma, varsayılanlar, doğrulama, `{{var}}` render |
+| `internal/data` | CSV besleyici (sequential / random / unique) |
+| `internal/engine` | Açık ve kapalı yük modelleri |
+| `internal/protocol/httpx`, `wsx`, `executor` | HTTP ve WebSocket adımları, extract ve assert |
+| `internal/metrics` | Shard'lı HDR toplayıcı, birleştirme, eşikler |
+| `internal/runner` | Run yaşam döngüsü: yerel ya da dağıtık, kalıcılık, canlı yayın |
+| `internal/cluster` | gRPC master ve worker, yük bölme, saniye bazında birleştirme |
+| `internal/provision` | AWS spot worker açma ve kapatma |
+| `internal/store` | SQLite (varsayılan), PostgreSQL, SQL Server ve bellek içi depolar, migration'lar |
+| `internal/api` | REST API, SSE canlı stream, gömülü arayüz |
+| `internal/allowlist` | Hedef allowlist'i |
+| `web/` | React + TypeScript arayüz |
 
-Exit codes of `run`: `0` passed, `1` threshold failed, `2` invalid scenario or usage, `3` run error.
+`run` çıkış kodları: `0` geçti, `1` eşik başarısız, `2` geçersiz senaryo ya da kullanım hatası, `3` run hatası.

@@ -36,6 +36,10 @@ type Options struct {
 	// PublicURL is the server URL used in links returned to the agent
 	// (runs, reports). Empty = Client.BaseURL.
 	PublicURL string
+	// PublicURLFunc, when set, is asked every time a link is built and wins
+	// over PublicURL, so the URL can change while the server runs. An empty
+	// answer falls back to Client.BaseURL like an empty PublicURL.
+	PublicURLFunc func() string
 	// MaxUsers caps the virtual users of runs started via MCP (closed
 	// model; open-model tests are capped at 10x this many iterations per
 	// second). 0 = DefaultMaxUsers (50).

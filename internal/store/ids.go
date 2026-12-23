@@ -59,7 +59,7 @@ func isUUID(s string) bool {
 }
 
 // normTime converts t to UTC with microsecond precision, which is what
-// PostgreSQL timestamptz keeps. Both stores normalise every timestamp
+// SQLite stores. Both stores normalise every timestamp
 // they accept so they return identical values.
 func normTime(t time.Time) time.Time {
 	if t.IsZero() {

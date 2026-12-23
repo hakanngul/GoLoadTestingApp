@@ -186,6 +186,7 @@ type workerRun struct {
 	id     string
 	cancel context.CancelFunc
 	eng    atomic.Pointer[engine.Engine]
+	auth   *remoteAuth // nil unless the scenario uses an auth profile
 }
 
 // send queues msg for the sender goroutine. It reports false once the
@@ -253,6 +254,8 @@ func (w *worker) session(ctx context.Context, client pb.CoordinatorClient) error
 			s.start(x.Start)
 		case *pb.MasterMessage_Stop:
 			s.stop(x.Stop.GetRunId())
+		case *pb.MasterMessage_AuthUpdate:
+			s.authUpdate(x.AuthUpdate)
 		}
 	}
 	cancel() // aborts any active run
@@ -323,6 +326,21 @@ func (s *session) start(msg *pb.StartRun) {
 	}()
 }
 
+// authUpdate hands a new login from the master to the active run.
+func (s *session) authUpdate(u *pb.AuthUpdate) {
+	g, err := grantFromPB(u.GetGrant())
+	if err != nil {
+		s.w.log.Warn("cluster: bad auth update", "run", u.GetRunId(), "error", err)
+		return
+	}
+	s.mu.Lock()
+	r := s.run
+	s.mu.Unlock()
+	if r != nil && r.id == u.GetRunId() && r.auth != nil {
+		r.auth.update(g)
+	}
+}
+
 // stop cancels the active run if it is runID.
 func (s *session) stop(runID string) {
 	s.mu.Lock()
@@ -358,10 +376,19 @@ func (s *session) execute(ctx context.Context, r *workerRun, msg *pb.StartRun) *
 	if err != nil {
 		return fail(err)
 	}
-	exec, closeExec, err := executor.New(sc, executor.Options{HTTP: httpx.Options{
+	xopts := executor.Options{HTTP: httpx.Options{
 		CheckRedirect:     s.w.opts.Allow,
 		RestrictRedirects: s.w.opts.Allow == nil,
-	}})
+	}}
+	if msg.GetAuth() != nil {
+		g, err := grantFromPB(msg.GetAuth())
+		if err != nil {
+			return fail(err)
+		}
+		r.auth = newRemoteAuth(r.id, g, s.send)
+		xopts.Auth = r.auth
+	}
+	exec, closeExec, err := executor.New(sc, xopts)
 	if err != nil {
 		return fail(err)
 	}
@@ -389,8 +416,9 @@ func (s *session) execute(ctx context.Context, r *workerRun, msg *pb.StartRun) *
 	samples := &errorSampler{max: maxSamples}
 	groups := metrics.NewErrorGrouper(model.MaxErrorGroups, nil)
 	eng := engine.New(sc.Load, engine.Options{
-		Executor: exec,
-		Feeder:   feeder,
+		Executor:    exec,
+		StartSpread: sc.ThinkSpread(),
+		Feeder:      feeder,
 		Sink: func(res protocol.Result) {
 			col.Record(res)
 			if res.Err != nil {

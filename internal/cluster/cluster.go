@@ -24,6 +24,8 @@ type RunSpec struct {
 	Files           map[string][]byte // data files by name
 	MaxErrorSamples int               // per worker
 	StartAt         time.Time         // synchronized start (now + ~2s)
+	// Auth is the shared login of an auth-profile scenario (nil = none).
+	Auth *AuthSpec
 }
 
 // Second is the merged result of one second across all workers of a run.

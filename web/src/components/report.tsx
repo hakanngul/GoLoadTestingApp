@@ -2,8 +2,10 @@
 // report-window control, run label chips, a dropdown menu and the
 // "vs baseline" metric table.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { Comparison, MetricDelta, Verdict, Window } from '../api/types';
 import {
+  DEFAULT_WINDOW,
   fmtDelta,
   fmtMetric,
   metricInfo,
@@ -33,19 +35,20 @@ export function DeltaText({ d }: { d: Pick<MetricDelta, 'metric' | 'delta' | 've
  * "Improved", grey "No change"; `empty` when there is no comparison.
  */
 export function OverallBadge({ c, empty = null }: { c: Comparison | undefined | null; empty?: ReactNode }) {
+  const { t } = useTranslation('runs');
   const v = overallVerdict(c);
   if (v === 'none') return <>{empty}</>;
   if (v === 'regressed') {
-    const t = regressionText(c);
+    const why = regressionText(c);
     return (
-      <span className="overall bad" title="At least one metric is worse than the reference beyond the tolerance">
-        <span className="badge bad">Regressed</span>
-        {t && <span className="overall-why">{t}</span>}
+      <span className="overall bad" title={t('report.regressedTitle')}>
+        <span className="badge bad">{t('report.regressed')}</span>
+        {why && <span className="overall-why">{why}</span>}
       </span>
     );
   }
-  if (v === 'improved') return <span className="badge good">Improved</span>;
-  return <span className="badge">No change</span>;
+  if (v === 'improved') return <span className="badge good">{t('report.improved')}</span>;
+  return <span className="badge">{t('report.noChange')}</span>;
 }
 
 export function RunLabel({ label, size }: { label: string | undefined; size?: 'lg' }) {
@@ -58,10 +61,11 @@ export function RunLabel({ label, size }: { label: string | undefined; size?: 'l
   );
 }
 
-export function BaselineBadge({ title = 'Baseline run of this test' }: { title?: string }) {
+export function BaselineBadge({ title }: { title?: string }) {
+  const { t } = useTranslation('runs');
   return (
-    <span className="baseline-badge" title={title}>
-      <Icon name="flag" size={11} /> Baseline
+    <span className="baseline-badge" title={title ?? t('report.baselineTitle')}>
+      <Icon name="flag" size={11} /> {t('report.baseline')}
     </span>
   );
 }
@@ -74,7 +78,7 @@ export function WindowControl({
   resolved,
   allowCustom = true,
   onResetCustom,
-  customHint = 'Drag across the throughput chart',
+  customHint,
 }: {
   value: WindowSel;
   onChange: (w: WindowSel) => void;
@@ -84,6 +88,7 @@ export function WindowControl({
   onResetCustom?: () => void;
   customHint?: string;
 }) {
+  const { t } = useTranslation('runs');
   const [pickingCustom, setPickingCustom] = useState(false);
   const isCustom = value.kind === 'custom';
   useEffect(() => {
@@ -92,18 +97,8 @@ export function WindowControl({
   const range = resolved && resolved.kind === value.kind ? windowRange(resolved) : '';
   return (
     <div className="window-control no-print">
-      <span className="wc-label">Window</span>
-      <div className="segmented" role="group" aria-label="Report window">
-        <button
-          className={value.kind === 'steady' && !pickingCustom ? 'on' : ''}
-          onClick={() => {
-            setPickingCustom(false);
-            onChange({ kind: 'steady' });
-          }}
-          title="Without the initial ramp-up and the final ramp-down"
-        >
-          Steady state
-        </button>
+      <span className="wc-label">{t('report.window')}</span>
+      <div className="segmented" role="group" aria-label={t('report.windowAria')}>
         <button
           className={value.kind === 'full' && !pickingCustom ? 'on' : ''}
           onClick={() => {
@@ -111,28 +106,38 @@ export function WindowControl({
             onChange({ kind: 'full' });
           }}
         >
-          Full run
+          {t('report.fullRun')}
+        </button>
+        <button
+          className={value.kind === 'steady' && !pickingCustom ? 'on' : ''}
+          onClick={() => {
+            setPickingCustom(false);
+            onChange({ kind: 'steady' });
+          }}
+          title={t('report.steadyTitle')}
+        >
+          {t('report.steadyState')}
         </button>
         {allowCustom && (
           <button className={isCustom || pickingCustom ? 'on' : ''} onClick={() => setPickingCustom(true)}>
-            Custom
+            {t('report.custom')}
           </button>
         )}
       </div>
       {isCustom ? (
         <span className="window-chip">
-          Window {windowRange(value)}
+          {t('report.windowChip', { range: windowRange(value) })}
           <button
             className="btn ghost icon sm"
-            aria-label="Reset window"
-            title="Reset to steady state"
-            onClick={() => (onResetCustom ? onResetCustom() : onChange({ kind: 'steady' }))}
+            aria-label={t('report.resetWindow')}
+            title={t('report.resetWindowTitle')}
+            onClick={() => (onResetCustom ? onResetCustom() : onChange(DEFAULT_WINDOW))}
           >
             <Icon name="x" size={12} />
           </button>
         </span>
       ) : pickingCustom ? (
-        <span className="hint wc-hint">{customHint}</span>
+        <span className="hint wc-hint">{customHint ?? t('report.customHint')}</span>
       ) : range ? (
         <span className="muted num wc-range">{range}</span>
       ) : null}
@@ -225,15 +230,8 @@ export function Menu({
 // ---------- metric delta table ----------
 
 /** Reference / candidate / delta / verdict per metric. */
-export function MetricDeltaTable({
-  c,
-  refHead = 'Baseline',
-  candHead = 'This run',
-}: {
-  c: Comparison;
-  refHead?: ReactNode;
-  candHead?: ReactNode;
-}) {
+export function MetricDeltaTable({ c, refHead, candHead }: { c: Comparison; refHead?: ReactNode; candHead?: ReactNode }) {
+  const { t } = useTranslation('runs');
   const byKey = new Map((c.metrics ?? []).map((m) => [m.metric, m]));
   const ordered = [
     ...METRIC_ORDER.filter((k) => byKey.has(k)).map((k) => byKey.get(k)!),
@@ -243,11 +241,11 @@ export function MetricDeltaTable({
     <table className="t compact">
       <thead>
         <tr>
-          <th>Metric</th>
-          <th className="num">{refHead}</th>
-          <th className="num">{candHead}</th>
+          <th>{t('report.metric')}</th>
+          <th className="num">{refHead ?? t('report.baseline')}</th>
+          <th className="num">{candHead ?? t('report.thisRun')}</th>
           <th className="num">Δ</th>
-          <th className="num">Verdict</th>
+          <th className="num">{t('report.verdict')}</th>
         </tr>
       </thead>
       <tbody>
@@ -271,10 +269,11 @@ export function MetricDeltaTable({
 
 /** Horizontal pass-rate bar with the percentage. */
 export function PassRateBar({ rate, runs }: { rate: number; runs?: number }) {
+  const { t } = useTranslation('runs');
   const pct = Math.max(0, Math.min(1, Number.isFinite(rate) ? rate : 0));
   const tone = pct >= 0.9 ? 'good' : pct >= 0.6 ? 'warn' : 'bad';
   return (
-    <div className="passbar" title={runs !== undefined ? `${Math.round(pct * 100)}% of ${runs} finished runs passed` : undefined}>
+    <div className="passbar" title={runs !== undefined ? t('report.passRateTitle', { pct: Math.round(pct * 100), runs }) : undefined}>
       <div className="passbar-track">
         <div className={`passbar-fill ${tone}`} style={{ width: `${pct * 100}%` }} />
       </div>

@@ -208,3 +208,68 @@ func TestInstantRampMatchesWebUI(t *testing.T) {
 		t.Fatalf("instantRamp = %s; update INSTANT_RAMP_MS in web/src/lib/schedule.ts to match", instantRamp)
 	}
 }
+
+func TestStressApplyLoad(t *testing.T) {
+	l := &model.LoadOverride{Mode: model.LoadStress, Users: 200, From: 5, WindowMs: 300000}
+	y, err := ApplyLoad(closedYAML, l)
+	if err != nil {
+		t.Fatalf("ApplyLoad: %v", err)
+	}
+	wantStages(t, parse(t, y), scenario.ModelClosed,
+		stage{time.Second, 5}, stage{5 * time.Minute, 200})
+
+	// No from: starts at 1. Rate selects the open model.
+	l = &model.LoadOverride{Mode: model.LoadStress, Rate: 80, WindowMs: 120000}
+	y, err = ApplyLoad(closedYAML, l)
+	if err != nil {
+		t.Fatalf("ApplyLoad rate: %v", err)
+	}
+	wantStages(t, parse(t, y), scenario.ModelOpen, stage{time.Second, 1}, stage{2 * time.Minute, 80})
+
+	if got := DescribeLoad(l); got != "stress: 1 to 80 it/s over 2m0s" {
+		t.Fatalf("DescribeLoad = %q", got)
+	}
+}
+
+func TestStressValidation(t *testing.T) {
+	ok := func() *model.LoadOverride {
+		return &model.LoadOverride{Mode: model.LoadStress, Users: 100, WindowMs: 300000}
+	}
+	if d := CheckRunLoad(ok(), closedYAML); len(d) != 0 {
+		t.Fatalf("valid stress override rejected: %v", d)
+	}
+	cases := map[string]func(*model.LoadOverride){
+		"window":      func(l *model.LoadOverride) { l.WindowMs = 20000 },
+		"window max":  func(l *model.LoadOverride) { l.WindowMs = 3 * 3600 * 1000 },
+		"from":        func(l *model.LoadOverride) { l.From = 100 },
+		"neg from":    func(l *model.LoadOverride) { l.From = -1 },
+		"ramp fields": func(l *model.LoadOverride) { l.RampUpMs = 1000 },
+		"ceiling":     func(l *model.LoadOverride) { l.Users = MaxStressCeiling + 1 },
+		"spec":        func(l *model.LoadOverride) { l.Stress = &model.StressSpec{ErrorRate: 3} },
+		"short window for the spec": func(l *model.LoadOverride) {
+			l.WindowMs = 60000
+			l.Stress = &model.StressSpec{WarmupS: 3000}
+		},
+	}
+	for name, mut := range cases {
+		l := ok()
+		mut(l)
+		if d := CheckRunLoad(l, closedYAML); len(d) == 0 {
+			t.Errorf("%s: invalid stress override accepted", name)
+		}
+	}
+	// open scenario with users is the model mismatch of scale; stress picks the model itself.
+	l := ok()
+	if d := CheckRunLoad(l, openYAML); len(d) != 0 {
+		t.Errorf("stress with users on an open scenario: %v", d)
+	}
+	// Not for schedules or suites.
+	if d := CheckLoad(ok(), closedYAML); len(d) == 0 || !strings.Contains(d[0], "single run") {
+		t.Errorf("CheckLoad accepted stress: %v", d)
+	}
+	// Stress fields on other modes.
+	l = &model.LoadOverride{Mode: model.LoadScale, Users: 5, From: 2}
+	if d := CheckLoad(l, closedYAML); len(d) == 0 {
+		t.Error("from accepted on scale mode")
+	}
+}

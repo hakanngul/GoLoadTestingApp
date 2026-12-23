@@ -1,11 +1,9 @@
 # Master on a single host (local dev or the AWS master instance). Data is
 # kept in a SQLite file in the goload-data volume (/data/goload.db); no
-# database server is needed. For PostgreSQL instead, add the override:
+# database server is needed.
 #
 #   cp deploy/env.example .env   # then fill in the secrets
 #   docker compose up -d --build
-#   # with PostgreSQL:
-#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
 #
 # UI/API: http://localhost:8080   gRPC (workers): localhost:9090
 # Backups: see "Data and backups" in README.md.
@@ -30,12 +28,19 @@ services:
       # Bearer token for the REST API / UI. Empty disables auth: never do
       # that on a reachable host.
       GOLOAD_TOKEN: ${GOLOAD_TOKEN:?set GOLOAD_TOKEN in .env}
+      # First superadmin (only for an empty user table). No password = a
+      # random one printed once in `docker compose logs master`.
+      GOLOAD_ADMIN_EMAIL: ${GOLOAD_ADMIN_EMAIL:-}
+      GOLOAD_ADMIN_PASSWORD: ${GOLOAD_ADMIN_PASSWORD:-}
+      # Self sign-up: empty = closed (superadmins add users), example.com =
+      # only those email domains, * = anyone.
+      GOLOAD_REGISTER_DOMAINS: ${GOLOAD_REGISTER_DOMAINS:-}
       # Shared secret workers present on the gRPC port.
       GOLOAD_WORKER_TOKEN: ${GOLOAD_WORKER_TOKEN:?set GOLOAD_WORKER_TOKEN in .env}
       # Hosts runs may send load to (required): only systems you own or
       # have written permission to test. e.g. api.example.com,*.staging.example.com
       GOLOAD_ALLOWED_TARGETS: ${GOLOAD_ALLOWED_TARGETS:?set GOLOAD_ALLOWED_TARGETS in .env}
-      # --- AWS worker provisioning (see docs/aws.md). none = use only
+      # --- AWS worker provisioning (see docs/workers.md). none = use only
       # workers that connect on their own.
       GOLOAD_PROVISIONER: ${GOLOAD_PROVISIONER:-none}
       GOLOAD_MASTER_ADVERTISE_ADDR: ${GOLOAD_MASTER_ADVERTISE_ADDR:-}

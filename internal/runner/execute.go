@@ -42,8 +42,9 @@ func (m *Manager) execute(ctx context.Context, ar *activeRun, sc *scenario.Scena
 	samples := &errorSampler{max: int64(m.maxSamples), now: m.now}
 	groups := ar.groups
 	eng := engine.New(sc.Load, engine.Options{
-		Executor: exec,
-		Feeder:   feeder,
+		Executor:    exec,
+		StartSpread: sc.ThinkSpread(),
+		Feeder:      feeder,
 		Sink: func(r protocol.Result) {
 			col.Record(r)
 			if r.Err != nil {
@@ -84,6 +85,10 @@ loop:
 		case runErr = <-done:
 			break loop
 		}
+	}
+
+	if aerr := ar.abortError(); aerr != nil {
+		runErr = aerr // ended by the run itself (auth profile), not by Stop
 	}
 
 	// The tail since the last tick becomes a final (shorter) point if it
@@ -153,6 +158,17 @@ func (m *Manager) finalRun(ar *activeRun, sc *scenario.Scenario, sum metrics.Sum
 	ar.mu.Unlock()
 
 	s := toModelSummary(sum)
+	cancelled := errors.Is(runErr, context.Canceled)
+	stressRun := ar.stress != nil
+	byStress := stressRun && cancelled && ar.endedByStress()
+	if byStress {
+		cancelled = false // the detector ended the run: a finished one, not a stopped one
+		runErr = nil
+	}
+	if stressRun {
+		bp := ar.stress.Result(cancelled || runErr != nil) // ended early without a verdict
+		s.Breakpoint = &bp
+	}
 	run.Summary = &s
 	run.PeakCPU = peakCPU
 	run.Warnings = append([]string{}, run.Warnings...)
@@ -173,7 +189,7 @@ func (m *Manager) finalRun(ar *activeRun, sc *scenario.Scenario, sum metrics.Sum
 
 	// Regression rules: compare with the test's baseline run (read now, at
 	// run end). A missing baseline only adds a warning.
-	if len(sc.Regression) > 0 {
+	if len(sc.Regression) > 0 && !stressRun {
 		base, lerr := m.loadBaseline(run.TestID)
 		if lerr != nil {
 			run.Warnings = append(run.Warnings, "regression check skipped: could not load baseline run: "+lerr.Error())
@@ -189,8 +205,18 @@ func (m *Manager) finalRun(ar *activeRun, sc *scenario.Scenario, sum metrics.Sum
 		}
 	}
 
-	cancelled := errors.Is(runErr, context.Canceled)
 	exhausted := errors.Is(runErr, data.ErrExhausted)
+	if stressRun {
+		// A stress run finds the limit; failing thresholds are expected
+		// there, so they are reported but do not decide the status.
+		if len(results) > 0 {
+			run.Warnings = append(run.Warnings, "stress run: thresholds are reported only and do not decide the result")
+		}
+		if len(sc.Regression) > 0 {
+			run.Warnings = append(run.Warnings, "stress run: regression rules are skipped")
+		}
+		allPassed = true
+	}
 	if exhausted {
 		run.Warnings = append(run.Warnings, "test data exhausted (unique mode): the run stopped early when every row had been used")
 	}
@@ -266,6 +292,7 @@ func (m *Manager) emit(ar *activeRun, snap *metrics.Snapshot, elapsed time.Durat
 		ErrorRate:  sum.ErrorRate,
 		MeanMs:     ms(sum.Mean),
 		P50Ms:      ms(sum.P50),
+		P90Ms:      ms(sum.P90),
 		P95Ms:      ms(sum.P95),
 		P99Ms:      ms(sum.P99),
 		MaxMs:      ms(sum.Max),
@@ -284,6 +311,7 @@ func (m *Manager) emit(ar *activeRun, snap *metrics.Snapshot, elapsed time.Durat
 	}
 	cancel()
 	ar.publish(Event{Type: EventMetric, Metric: &p})
+	ar.observeStress(p)
 	return sum
 }
 

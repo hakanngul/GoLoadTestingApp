@@ -108,3 +108,49 @@ func TestSQLitePruneReclaimsSpace(t *testing.T) {
 		t.Logf("round %d: %d -> %d bytes", round, before, after)
 	}
 }
+
+// TestSQLiteMaintenance checks the size report and the reclaim step of the
+// cleanup: a file database knows its size and shrinks after a big delete;
+// an in-memory one reports neither.
+func TestSQLiteMaintenance(t *testing.T) {
+	s, path := newSQLiteTestStore(t)
+	c := context.Background()
+	if s.Kind() != KindSQLite {
+		t.Fatalf("Kind = %q", s.Kind())
+	}
+	tt, err := s.CreateTest(c, model.Test{Name: "big", YAML: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fillRuns(t, s, tt.ID, 5, 200)
+	before, known, err := s.DatabaseSize(c)
+	if err != nil || !known || before <= 0 {
+		t.Fatalf("DatabaseSize = %d, %v, %v", before, known, err)
+	}
+	if onDisk := fileSize(t, path); before > onDisk+1<<20 || before < onDisk/2 {
+		t.Fatalf("DatabaseSize = %d, file = %d", before, onDisk)
+	}
+	if err := s.DeleteTest(c, tt.ID); err != nil {
+		t.Fatal(err)
+	}
+	ran, err := s.Reclaim(c)
+	if err != nil || !ran {
+		t.Fatalf("Reclaim = %v, %v", ran, err)
+	}
+	after, _, err := s.DatabaseSize(c)
+	if err != nil || after >= before {
+		t.Fatalf("size after reclaim = %d, before = %d, %v", after, before, err)
+	}
+
+	mem, err := NewSQLite(c, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mem.Close()
+	if _, known, err := mem.DatabaseSize(c); err != nil || known {
+		t.Fatalf("memory DatabaseSize known = %v, %v", known, err)
+	}
+	if ran, err := mem.Reclaim(c); err != nil || ran {
+		t.Fatalf("memory Reclaim = %v, %v", ran, err)
+	}
+}

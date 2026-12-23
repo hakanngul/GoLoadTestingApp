@@ -15,10 +15,11 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/store"
 )
 
-// NotificationSender delivers a test message to a channel (implemented by
-// *notify.Notifier).
+// NotificationSender delivers a test message, or a finished run on
+// request, to a channel (implemented by *notify.Notifier).
 type NotificationSender interface {
 	SendTest(ctx context.Context, c model.NotificationChannel) error
+	SendRun(ctx context.Context, c model.NotificationChannel, r model.Run) error
 }
 
 var _ NotificationSender = (*notify.Notifier)(nil)
@@ -56,17 +57,32 @@ func validateNotification(req model.NotificationRequest, requireURL bool) []stri
 	case utf8.RuneCountInString(name) > maxChannelNameLen:
 		d = append(d, fmt.Sprintf("name: must be at most %d characters", maxChannelNameLen))
 	}
-	if req.Kind != model.NotifySlack && req.Kind != model.NotifyWebhook {
-		d = append(d, fmt.Sprintf("kind: must be %q or %q", model.NotifySlack, model.NotifyWebhook))
-	}
-	switch {
-	case req.URL == "" && !requireURL:
-	case req.URL == "":
-		d = append(d, "url: required")
-	default:
-		if msg := validateWebhookURL(req.URL); msg != "" {
-			d = append(d, "url: "+msg)
+	switch req.Kind {
+	case model.NotifySlack, model.NotifyWebhook:
+		switch {
+		case req.URL == "" && !requireURL:
+		case req.URL == "":
+			d = append(d, "url: required")
+		default:
+			if msg := validateWebhookURL(req.URL); msg != "" {
+				d = append(d, "url: "+msg)
+			}
 		}
+	case model.NotifySlackApp:
+		if msg := notify.ValidateSlackChannel(strings.TrimSpace(req.SlackChannel)); msg != "" {
+			d = append(d, "slack_channel: "+msg)
+		}
+		switch {
+		case req.SlackToken == "" && !requireURL:
+		case req.SlackToken == "":
+			d = append(d, "slack_token: required")
+		default:
+			if msg := notify.ValidateSlackToken(strings.TrimSpace(req.SlackToken)); msg != "" {
+				d = append(d, "slack_token: "+msg)
+			}
+		}
+	default:
+		d = append(d, fmt.Sprintf("kind: must be %q, %q or %q", model.NotifySlack, model.NotifySlackApp, model.NotifyWebhook))
 	}
 	if len(req.Events) == 0 {
 		d = append(d, "events: at least one event is required")
@@ -157,8 +173,12 @@ func (s *server) handleCreateNotification(w http.ResponseWriter, r *http.Request
 		s.invalidChannel(w, d)
 		return
 	}
+	dest := req.URL
+	if req.Kind == model.NotifySlackApp {
+		dest = notify.SlackAppURL(strings.TrimSpace(req.SlackChannel), strings.TrimSpace(req.SlackToken))
+	}
 	c := model.NotificationChannel{
-		Name: strings.TrimSpace(req.Name), Kind: req.Kind, URL: req.URL,
+		Name: strings.TrimSpace(req.Name), Kind: req.Kind, URL: dest,
 		Events: normalizeEvents(req.Events), OnlyFailures: req.OnlyFailures, Enabled: req.Enabled == nil || *req.Enabled,
 	}
 	created, err := ns.CreateNotificationChannel(r.Context(), c)
@@ -166,6 +186,7 @@ func (s *server) handleCreateNotification(w http.ResponseWriter, r *http.Request
 		s.writeErr(w, r, err)
 		return
 	}
+	s.audit(r, model.AuditNotificationCreated, created.Name, fmt.Sprintf("%s channel, events %s", created.Kind, strings.Join(created.Events, ", ")))
 	writeJSON(w, http.StatusCreated, notify.View(created))
 }
 
@@ -184,14 +205,33 @@ func (s *server) handleUpdateNotification(w http.ResponseWriter, r *http.Request
 		s.writeErr(w, r, err)
 		return
 	}
-	if d := validateNotification(req, false); len(d) > 0 {
+	d := validateNotification(req, false)
+	// An empty secret keeps the stored one only if it fits the new kind.
+	_, oldToken, wasApp := notify.ParseSlackApp(cur.URL)
+	switch {
+	case req.Kind == model.NotifySlackApp && req.SlackToken == "" && !wasApp:
+		d = append(d, "slack_token: required")
+	case req.Kind != model.NotifySlackApp && req.URL == "" && wasApp:
+		d = append(d, "url: required")
+	}
+	if len(d) > 0 {
 		s.invalidChannel(w, d)
 		return
 	}
 	cur.Name, cur.Kind = strings.TrimSpace(req.Name), req.Kind
 	cur.Events, cur.OnlyFailures = normalizeEvents(req.Events), req.OnlyFailures
-	if req.URL != "" {
+	secretReplaced := false
+	switch {
+	case req.Kind == model.NotifySlackApp:
+		tok := strings.TrimSpace(req.SlackToken)
+		if tok == "" {
+			tok = oldToken
+		}
+		secretReplaced = req.SlackToken != ""
+		cur.URL = notify.SlackAppURL(strings.TrimSpace(req.SlackChannel), tok)
+	case req.URL != "":
 		cur.URL = req.URL
+		secretReplaced = true
 	}
 	if req.Enabled != nil {
 		cur.Enabled = *req.Enabled
@@ -201,6 +241,11 @@ func (s *server) handleUpdateNotification(w http.ResponseWriter, r *http.Request
 		s.writeErr(w, r, err)
 		return
 	}
+	detail := fmt.Sprintf("%s channel, events %s, enabled %t", updated.Kind, strings.Join(updated.Events, ", "), updated.Enabled)
+	if secretReplaced {
+		detail += ", secret replaced"
+	}
+	s.audit(r, model.AuditNotificationUpdated, updated.Name, detail)
 	writeJSON(w, http.StatusOK, notify.View(updated))
 }
 
@@ -209,10 +254,98 @@ func (s *server) handleDeleteNotification(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if err := ns.DeleteNotificationChannel(r.Context(), r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	target := id
+	if c, err := ns.GetNotificationChannel(r.Context(), id); err == nil {
+		target = c.Name
+	}
+	if err := ns.DeleteNotificationChannel(r.Context(), id); err != nil {
 		s.writeErr(w, r, err)
 		return
 	}
+	s.audit(r, model.AuditNotificationDeleted, target, "channel deleted")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// notifyTarget is one entry of GET /api/notify-targets: what a person who
+// may start runs needs to pick a channel, without its secret.
+type notifyTarget struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// handleNotifyTargets answers GET /api/notify-targets: the enabled
+// channels a finished run can be sent to (POST /api/runs/{id}/notify).
+func (s *server) handleNotifyTargets(w http.ResponseWriter, r *http.Request) {
+	ns, ok := s.notifStore(w, r)
+	if !ok {
+		return
+	}
+	list, err := ns.ListNotificationChannels(r.Context())
+	if err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
+	out := []notifyTarget{}
+	for _, c := range list {
+		if c.Enabled {
+			out = append(out, notifyTarget{ID: c.ID, Name: c.Name, Kind: c.Kind})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// sendRunRequest is the body of POST /api/runs/{id}/notify.
+type sendRunRequest struct {
+	ChannelID string `json:"channel_id"`
+}
+
+// handleSendRun answers POST /api/runs/{id}/notify: send a finished run
+// (with its HTML report on Slack app channels) to one enabled channel now.
+// Delivery problems are answered with 502 and the delivery error, which
+// never contains the channel secret.
+func (s *server) handleSendRun(w http.ResponseWriter, r *http.Request) {
+	ns, ok := s.notifStore(w, r)
+	if !ok {
+		return
+	}
+	if s.notifier == nil {
+		s.writeErr(w, r, errNoSender)
+		return
+	}
+	var req sendRunRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
+	if req.ChannelID == "" {
+		s.writeErr(w, r, badRequest("channel_id: required"))
+		return
+	}
+	run, err := s.store.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
+	if !run.Status.Finished() {
+		s.writeErr(w, r, &httpError{status: http.StatusConflict, msg: "the run has not finished yet"})
+		return
+	}
+	c, err := ns.GetNotificationChannel(r.Context(), req.ChannelID)
+	if err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
+	if !c.Enabled {
+		s.writeErr(w, r, &httpError{status: http.StatusConflict, msg: "this channel is disabled"})
+		return
+	}
+	if err := s.notifier.SendRun(r.Context(), c, run); err != nil {
+		s.writeErr(w, r, &httpError{status: http.StatusBadGateway, msg: "sending failed: " + err.Error()})
+		return
+	}
+	s.audit(r, model.AuditRunSent, c.Name, fmt.Sprintf("run %s (%s) sent to %s channel", run.ID, run.TestName, c.Kind))
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -35,7 +35,7 @@ func (m *Memory) ListTokens(ctx context.Context) ([]model.APIToken, error) {
 	defer m.mu.RUnlock()
 	out := make([]model.APIToken, 0, len(m.tokens))
 	for _, t := range m.tokens {
-		out = append(out, cloneToken(t.tok))
+		out = append(out, m.fillOwnerLocked(cloneToken(t.tok)))
 	}
 	slices.SortFunc(out, func(a, b model.APIToken) int {
 		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
@@ -58,6 +58,10 @@ func (m *Memory) CreateToken(ctx context.Context, t model.APIToken, hash string)
 			return model.APIToken{}, ErrConflict
 		}
 	}
+	if t.OwnerID != "" && m.users[t.OwnerID] == nil {
+		return model.APIToken{}, ErrNotFound
+	}
+	t.OwnerEmail, t.OwnerRole = "", ""
 	t = cloneToken(t)
 	t.ID = newID()
 	if t.CreatedAt.IsZero() {
@@ -70,7 +74,7 @@ func (m *Memory) CreateToken(ctx context.Context, t model.APIToken, hash string)
 		t.ExpiresAt = &v
 	}
 	m.tokens[t.ID] = &memToken{tok: t, hash: hash}
-	return cloneToken(t), nil
+	return m.fillOwnerLocked(cloneToken(t)), nil
 }
 
 // TokenByHash returns the token whose secret hashes to hash.
@@ -82,7 +86,7 @@ func (m *Memory) TokenByHash(ctx context.Context, hash string) (model.APIToken, 
 	defer m.mu.RUnlock()
 	for _, t := range m.tokens {
 		if t.hash == hash {
-			return cloneToken(t.tok), nil
+			return m.fillOwnerLocked(cloneToken(t.tok)), nil
 		}
 	}
 	return model.APIToken{}, ErrNotFound

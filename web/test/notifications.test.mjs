@@ -7,6 +7,8 @@ import {
   emptyNotificationForm,
   formToRequest,
   toggleEvent,
+  slackChannelError,
+  slackTokenError,
   toggleRequest,
   urlError,
   validateForm,
@@ -70,4 +72,40 @@ test('toggleRequest flips enabled and sends no URL', () => {
   assert.equal(req.enabled, false);
   assert.equal(req.url, '');
   assert.deepEqual(req.events, ['run_finished']);
+});
+
+const appChannel = { ...channel, id: 'c2', kind: 'slack_app', url_masked: 'xoxb-…ab12', slack_channel: 'C0123ABCDEF' };
+
+test('slack app: channel id and token checks', () => {
+  assert.equal(slackChannelError('C0123ABCDEF'), '');
+  assert.equal(slackChannelError(' G0123ABC '), '');
+  assert.notEqual(slackChannelError('#general'), '');
+  assert.notEqual(slackChannelError('c0123abcdef'), '');
+  assert.equal(slackTokenError('xoxb-1111-2222-abcdefGHIJ'), '');
+  assert.notEqual(slackTokenError('https://hooks.slack.com/services/x'), '');
+  assert.notEqual(slackTokenError('xoxb-short'), '');
+});
+
+test('validateForm: slack app needs channel and token; token kept only for the same kind', () => {
+  const f = { ...emptyNotificationForm(), name: 'load', kind: 'slack_app', slack_channel: 'C0123ABCDEF' };
+  assert.deepEqual(Object.keys(validateForm(f, false)), ['slack_token']);
+  assert.deepEqual(validateForm(f, true, 'slack_app'), {});
+  assert.deepEqual(Object.keys(validateForm(f, true, 'slack')), ['slack_token']);
+  assert.ok(validateForm({ ...f, slack_channel: '#x', slack_token: 'xoxb-1111-2222-abcdefGHIJ' }, false).slack_channel);
+  // switching an app channel to a webhook needs a URL again
+  assert.deepEqual(Object.keys(validateForm({ ...f, kind: 'slack' }, true, 'slack_app')), ['url']);
+});
+
+test('slack app form and requests carry channel and token but no URL', () => {
+  const form = channelToForm(appChannel);
+  assert.equal(form.slack_channel, 'C0123ABCDEF');
+  assert.equal(form.slack_token, '');
+  const req = formToRequest({ ...form, slack_token: ' xoxb-1111-2222-abcdefGHIJ ', url: 'https://ignored.test' });
+  assert.equal(req.url, '');
+  assert.equal(req.slack_token, 'xoxb-1111-2222-abcdefGHIJ');
+  assert.equal(req.slack_channel, 'C0123ABCDEF');
+  const tog = toggleRequest(appChannel);
+  assert.equal(tog.slack_channel, 'C0123ABCDEF');
+  assert.equal(tog.slack_token, undefined);
+  assert.equal(formToRequest(channelToForm(channel)).slack_token, undefined);
 });

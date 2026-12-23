@@ -2,6 +2,8 @@
 //
 // Pure module (no React/DOM) so `node --test` can exercise it directly.
 import type { TryFix, TryHint, TryResult, TryStep } from '../api/types.ts';
+import { t } from '../i18n/index.ts';
+import { localDecimal } from '../i18n/lang.ts';
 import type { ScenarioForm } from './scenario.ts';
 
 /**
@@ -48,8 +50,11 @@ export type BadgeTone = 'good' | 'bad' | 'warn' | 'info' | '';
 
 /** Badge text and tone for a step row. */
 export function stepBadge(s: TryStep): { label: string; tone: BadgeTone } {
-  if (s.state === 'not_run') return { label: 'not run', tone: '' };
-  if (s.status === 0) return { label: s.state === 'failed' ? 'error' : 'ok', tone: s.state === 'failed' ? 'bad' : 'good' };
+  if (s.state === 'not_run') return { label: t('tests:trial.badgeNotRun'), tone: '' };
+  if (s.status === 0) {
+    const failed = s.state === 'failed';
+    return { label: failed ? t('tests:trial.badgeError') : t('tests:trial.badgeOk'), tone: failed ? 'bad' : 'good' };
+  }
   const label = String(s.status);
   if (s.state === 'failed') return { label, tone: 'bad' };
   if (s.status >= 300 && s.status < 400 && s.status !== 304) return { label, tone: 'warn' };
@@ -59,10 +64,10 @@ export function stepBadge(s: TryStep): { label: string; tone: BadgeTone } {
 /** Headline for the result: "All 4 steps passed" / "Failed at step 2 of 4: home". */
 export function summary(r: TryResult): { tone: 'good' | 'bad'; text: string } {
   const n = r.steps.length;
-  if (r.ok) return { tone: 'good', text: `All ${n} step${n === 1 ? '' : 's'} passed` };
+  if (r.ok) return { tone: 'good', text: t('tests:trial.allPassed', { count: n }) };
   const i = r.steps.findIndex((s) => s.state === 'failed');
-  if (i >= 0) return { tone: 'bad', text: `Failed at step ${i + 1} of ${n}: ${r.steps[i].name}` };
-  return { tone: 'bad', text: 'Not run' };
+  if (i >= 0) return { tone: 'bad', text: t('tests:trial.failedAt', { step: i + 1, total: n, name: r.steps[i].name }) };
+  return { tone: 'bad', text: t('tests:trial.notRun') };
 }
 
 const LEVEL_ORDER: Record<TryHint['level'], number> = { error: 0, warning: 1, info: 2 };
@@ -78,9 +83,9 @@ export function sortHints(h: TryHint[]): TryHint[] {
 /** "123 ms" / "1.24 s". */
 export function fmtMs(ms: number): string {
   if (!Number.isFinite(ms)) return '—';
-  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
+  if (ms >= 1000) return `${localDecimal((ms / 1000).toFixed(2))} s`;
   if (ms >= 10) return `${Math.round(ms)} ms`;
-  return `${ms.toFixed(1)} ms`;
+  return `${localDecimal(ms.toFixed(1))} ms`;
 }
 
 /** Pretty-prints a JSON body; other text is returned unchanged. */

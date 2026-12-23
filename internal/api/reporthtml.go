@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"html/template"
 	"math"
@@ -12,6 +13,9 @@ import (
 	"time"
 
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
+	"github.com/hakanngul/GoLoadTestingApp/internal/notify"
+	"github.com/hakanngul/GoLoadTestingApp/internal/report"
+	"github.com/hakanngul/GoLoadTestingApp/internal/store"
 )
 
 // handleRunReportHTML renders a self-contained, printable HTML report
@@ -29,31 +33,47 @@ func (s *server) handleRunReportHTML(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, r, err)
 		return
 	}
-	id := r.PathValue("id")
-	rep, err := s.reporter.RunReport(r.Context(), id, win, tol)
-	if err != nil {
-		s.writeErr(w, r, reportErr(err))
-		return
-	}
-	pts, err := s.store.ListMetrics(r.Context(), id)
+	name, html, err := renderRunReportHTML(r.Context(), s.store, s.reporter, r.PathValue("id"), win, tol)
 	if err != nil {
 		s.writeErr(w, r, err)
 		return
 	}
-	samples, err := s.store.ListErrorSamples(r.Context(), id)
+	attachment(w, "text/html; charset=utf-8", name)
+	// The document is self-contained: forbid every external fetch.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
+	_, _ = w.Write(html)
+}
+
+// renderRunReportHTML renders the HTML report of run id and returns its
+// download file name. Errors are API errors (reportErr).
+func renderRunReportHTML(ctx context.Context, st store.Store, rp *report.Reporter, id string, win report.WindowSpec, tol float64) (string, []byte, error) {
+	rep, err := rp.RunReport(ctx, id, win, tol)
 	if err != nil {
-		s.writeErr(w, r, err)
-		return
+		return "", nil, reportErr(err)
+	}
+	pts, err := st.ListMetrics(ctx, id)
+	if err != nil {
+		return "", nil, err
+	}
+	samples, err := st.ListErrorSamples(ctx, id)
+	if err != nil {
+		return "", nil, err
 	}
 	var buf bytes.Buffer
 	if err := reportTmpl.Execute(&buf, newHTMLReport(rep, pts, samples, time.Now())); err != nil {
-		s.writeErr(w, r, err)
-		return
+		return "", nil, err
 	}
-	attachment(w, "text/html; charset=utf-8", exportName(rep.Run, ".html"))
-	// The document is self-contained: forbid every external fetch.
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:")
-	_, _ = w.Write(buf.Bytes())
+	return exportName(rep.Run, ".html"), buf.Bytes(), nil
+}
+
+// RunReportHTML returns a notify.ReportFunc that renders the same HTML
+// report as GET /api/runs/{id}/report.html with the default window, for
+// notifications that attach it (Slack app channels).
+func RunReportHTML(st store.Store) notify.ReportFunc {
+	rp := report.New(st)
+	return func(ctx context.Context, runID string) (string, []byte, error) {
+		return renderRunReportHTML(ctx, st, rp, runID, report.Default, report.DefaultTolerance)
+	}
 }
 
 type htmlReport struct {

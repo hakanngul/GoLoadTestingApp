@@ -157,7 +157,7 @@ type step struct {
 	hostTmpl  bool
 	body      string
 	bodyTmpl  bool
-	think     time.Duration
+	think     scenario.Think
 	checks    []check
 	extracts  []extractor
 	hasStatus bool // an explicit status assertion exists
@@ -276,7 +276,7 @@ func compileStep(s scenario.Step, targetHeaders map[string]string, base string) 
 		method: strings.ToUpper(strings.TrimSpace(s.Method)),
 		path:   s.Path,
 		body:   s.Body,
-		think:  s.ThinkTime.Duration,
+		think:  s.ThinkTime,
 	}
 	if st.method == "" {
 		st.method = http.MethodGet
@@ -374,7 +374,7 @@ func (e *Executor) Iterate(ctx context.Context, vars map[string]string, intended
 				vars[extracted[j]] = extracted[j+1]
 			}
 		}
-		if st.think > 0 && !sleep(ctx, st.think) {
+		if d := st.think.Sample(); d > 0 && !sleep(ctx, d) {
 			return
 		}
 	}

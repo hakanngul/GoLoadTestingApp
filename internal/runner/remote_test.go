@@ -120,6 +120,10 @@ func TestRemoteRunMergesWorkers(t *testing.T) {
 		if p.Workers != 2 {
 			t.Errorf("point at %.0fs has %d workers", p.Elapsed, p.Workers)
 		}
+		// The master computes the point from merged snapshots, p90 included.
+		if p.Requests > 0 && (p.P90Ms <= 0 || p.P50Ms > p.P90Ms || p.P90Ms > p.P95Ms) {
+			t.Errorf("point at %.0fs p50/p90/p95 = %v/%v/%v", p.Elapsed, p.P50Ms, p.P90Ms, p.P95Ms)
+		}
 	}
 	// Workers lists local pseudo-worker plus the two remote ones.
 	if ws := m.Workers(); len(ws) != 3 {

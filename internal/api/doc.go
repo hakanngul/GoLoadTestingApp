@@ -16,15 +16,141 @@
 //	run    read + POST /api/tests/try, POST /api/tests/{id}/runs, POST /api/runs/{id}/stop,
 //	       POST /api/suites/{id}/runs, POST /api/suite-runs/{id}/stop, POST /api/schedules/{id}/run-now
 //	write  run + every other mutation (tests, files, PATCH/DELETE runs, baseline, suites,
-//	       schedules, notifications)
-//	admin  write + /api/tokens (GET, POST, DELETE)
+//	       schedules) + GET /api/audit (without sign-in, user and token entries)
+//	admin  write + /api/tokens (GET, POST, DELETE) + /api/users + /api/settings +
+//	       /api/notifications (every method: webhook URLs are secrets) + the full /api/audit +
+//	       /api/admin (data cleanup and export) + POST/PUT/DELETE /api/auth-profiles...
+//	       (reading masked auth profiles needs read scope)
+//
+// ENVIRONMENTS (environments.go; docs/environments-plan.md). Tests are
+// written for the base environment (stage); a run can be started in
+// another one, whose host and auth-profile mappings rewrite a copy of the
+// scenario (the saved test is not changed).
+//
+//	GET /api/environments  -> model.EnvironmentConfig (read scope; built-in
+//	                          defaults with stored=false until saved)
+//	PUT /api/environments  model.EnvironmentConfig -> saved config (admin;
+//	                          400 with details when invalid)
+//
+// POST /api/tests/{id}/runs takes "environment": "<name>" ("" = default).
+// A non-base environment refuses (400) a test whose hosts or auth profile
+// it does not map. The run records it as run.environment.
+//
+// STRESS RUNS. POST /api/tests/{id}/runs accepts load {"mode":"stress",
+// "users"|"rate": ceiling, "from", "window_ms", "stress": model.StressSpec}:
+// the load rises linearly from "from" to the ceiling over the window and the
+// run ends itself when the target breaks (package stress). The result is
+// summary.breakpoint (model.Breakpoint). Single runs only; schedules and
+// suites reject mode stress.
+//
+// AUTH PROFILES (authprofiles.go; docs/auth-profiles.md). A shared,
+// cached login used by scenarios with auth: {profile: <name>}. Passwords
+// and secret variables are never returned: they read "***", and "***" sent
+// back in an update keeps the stored value (accounts matched by username,
+// variables by name). Changing a profile drops its cached login. 503 when
+// the server has no Config.AuthProfiles.
+//
+//	GET    /api/auth-profiles                -> []model.AuthProfileView (name order; masked, with status)
+//	POST   /api/auth-profiles                model.AuthProfile -> 201 model.AuthProfileView (400, 409 name taken)
+//	GET    /api/auth-profiles/{id}           -> model.AuthProfileView
+//	PUT    /api/auth-profiles/{id}           model.AuthProfile -> model.AuthProfileView
+//	DELETE /api/auth-profiles/{id}           -> 204
+//	POST   /api/auth-profiles/{id}/test      -> model.AuthProfileTryResult (logs in now; 200 also on failure)
+//	POST   /api/auth-profiles/{id}/forget    -> model.AuthProfileView (cached login dropped)
+//
+// Audit: auth_profile.created / updated / deleted / tested (no secrets).
+//
+// APPLICATION SETTINGS (settings.go; superadmin / admin scope). A key/value
+// store behind GET and PUT /api/settings (model.Settings, model.UpdateSettingsRequest;
+// 400 on invalid values, 503 for retention / public URL / allowlist when the
+// server has no Config.Runtime). Palette, retention ("90d", "0" = forever,
+// min 1h), public URL and the target allowlist (never empty; "*" needs
+// confirm_allow_all) are validated together and saved only if all are valid.
+// A saved value wins over the flag / environment (Settings.Sources says which
+// is in force) and is applied to the running server at once: the next run is
+// checked against the new allowlist, the retention loop prunes right away,
+// notifications use the new public URL.
+//
+//	GET /api/settings/retention-preview?value=30d   -> model.RetentionPreview (nothing is deleted)
+//	GET /api/audit?limit=&offset=                   -> []model.AuditEntry, newest first (limit <= 500); below admin
+//	                                                   scope without auth.*, user.* and token.* entries
+//
+// DATA CLEANUP AND EXPORT (cleanup.go; superadmin / admin scope; contract in
+// docs/cleanup-api.md). Deleted data cannot be restored; active (queued or
+// running) runs, tests with an active run, suites with an active suite run
+// and active suite runs are never deleted but reported under "skipped".
+//
+//	GET    /api/admin/cleanup/summary        -> row counts, database size (null when unknown), unused files,
+//	                                            expired tokens, top tests by run-seconds, reset_allowed
+//	POST   /api/admin/cleanup                {dry_run, runs{ids, filter{test_id, statuses, from, to, host,
+//	                                         problem}, include_pinned, include_baselines}, tests{ids},
+//	                                         suites{ids}, suite_runs{ids, suite_id, all_finished},
+//	                                         schedules{ids}, files{unused, items[]}, tokens{expired, ids},
+//	                                         reset} -> {deleted, skipped, runs, tests, ..., reclaimed}
+//	                                         (400 nothing selected / bad filter, 403 reset without
+//	                                         serve -allow-reset / GOLOAD_ALLOW_RESET=1, 503 store lacks
+//	                                         suites / schedules / tokens). Pinned runs and test baselines
+//	                                         are kept unless include_pinned / include_baselines. Runs,
+//	                                         suites, schedules, tokens and tests are deleted through the
+//	                                         same paths as their DELETE routes. dry_run changes nothing.
+//	GET    /api/admin/export?tests=id1,id2   -> ZIP: manifest.json, tests/<name>.yaml, tests/<name>/<file>,
+//	                                         suites.json, schedules.json, environments.json,
+//	                                         auth_profiles.json (no passwords; every test when tests is empty)
+//	POST   /api/admin/export                 {tests[], passphrase} -> the same ZIP; a passphrase (at least 8
+//	                                         characters, else 400) adds secrets.json: the profile passwords
+//	                                         encrypted with PBKDF2-SHA256 + AES-256-GCM
+//	POST   /api/admin/import                 multipart file (ZIP, at most 64 MiB), passphrase, mode
+//	                                         preview|apply (default preview), on_conflict skip|overwrite
+//	                                         (default skip) -> ImportReport (400 bad ZIP / no manifest / wrong
+//	                                         passphrase). Matches by name; schedules arrive disabled; run
+//	                                         history is not imported. See docs/import-plan.md.
+//
+// Each real cleanup, each export and each applied import is appended to the
+// audit log (data.cleanup, data.export, data.import).
+//
+// Every change to settings, notification channels, users and API tokens is
+// appended to the audit log; entries never hold secrets. The effective
+// palette is also served read-scoped by GET /api/appearance
+// (model.Appearance) so the UI of every signed-in user can apply it.
+//
+// USER ACCOUNTS (users.go; only with auth). Email/password sign-in returns
+// a session secret ("gls_" + 32 random bytes, SHA-256 stored, 7 days) used
+// as a bearer token like the others. Roles map to scopes: superadmin =
+// admin, member = write; members may also manage their own API tokens
+// (never above write) and see only those. A user's token never grants
+// more than the user's current role; deleting the user deletes its
+// tokens. serve creates the first superadmin in an empty user table
+// (GOLOAD_ADMIN_EMAIL, default DefaultSuperadminEmail; GOLOAD_ADMIN_PASSWORD,
+// or a random password printed once to stderr). Five wrong passwords
+// or security answers for one email lock it for 15 minutes (429).
+//
+//	Public (no credentials; 409 without auth):
+//	POST   /api/auth/register                model.RegisterRequest {full_name, email, password 8..128,
+//	                                         security_question 3..200, security_answer 1..100}
+//	                                         -> 201 model.SessionResponse (role member; 409 email taken)
+//	POST   /api/auth/login                   model.LoginRequest -> model.SessionResponse (401 bad credentials)
+//	POST   /api/auth/forgot/question         {email} -> {question} (404 no question set)
+//	POST   /api/auth/forgot/reset            {email, answer, new_password} -> 204 (401 wrong answer;
+//	                                         answers are case/space-insensitive; ends all sessions)
+//	Signed in:
+//	POST   /api/auth/logout                  -> 204 (ends this session)
+//	PUT    /api/me                           model.UpdateProfileRequest -> model.User (users only;
+//	                                         current_password required; keeps this session)
+//	Superadmin (admin scope):
+//	GET    /api/users, GET /api/users/{id}   -> []model.User / model.User (no hashes)
+//	POST   /api/users                        model.CreateUserRequest {full_name, email, password, role} -> 201 model.User
+//	PUT    /api/users/{id}                   model.UpdateUserRequest -> model.User
+//	                                         (409 email taken or last superadmin demoted)
+//	PUT    /api/users/{id}/password          {password} -> 204 (ends the user's sessions)
+//	PUT    /api/users/{id}/security          {question, answer} -> 204
+//	DELETE /api/users/{id}                   -> 204 (409 last superadmin)
 //
 // The scope of every route is derived by routeScope (tokens.go) at
 // registration; TestRouteScopes fails when a new non-GET route is not
 // classified. The caller's model.Identity travels in the request context.
 //
 // AUDIT. model.Run and model.SuiteRun carry started_by: "admin" (master
-// token), "token:<name>", "schedule:<schedule name>" for timed schedule
+// token), "token:<name>", "user:<email>", "schedule:<schedule name>" for timed schedule
 // fires (run-now records the caller instead), "" when auth is disabled or
 // for rows from before the feature. Item runs of a suite run inherit the
 // suite run's value. Clients cannot set it: it is not read from request
@@ -32,7 +158,7 @@
 //
 //	GET    /api/health                       -> {"status":"ok","version":"...","retention_seconds":N}
 //	                                            (serve -retention; 0 = runs are kept forever)
-//	GET    /api/me                           -> model.Identity {kind: none|master|token, name, scope}
+//	GET    /api/me                           -> model.Identity {kind: none|master|token|user, name, scope, user?}
 //	                                            (any authenticated caller; none/admin when auth is disabled)
 //
 //	API tokens (admin only; 409 "API tokens need serve -token (auth is disabled)" without auth):
@@ -88,16 +214,25 @@
 //	GET    /api/workers                      -> []model.Worker
 //
 //	Reporting (window = full|steady|custom; custom needs from=&to= seconds;
-//	default steady; tolerance default 0.10):
+//	default full = whole run; tolerance default 0.10):
 //	PATCH  /api/runs/{id}                    model.UpdateRunRequest -> model.Run
 //	DELETE /api/runs/{id}                    -> 204 (409 while active)
 //	GET    /api/runs/{id}/report?window=&from=&to=  -> model.RunReport (incl. latency histogram buckets)
 //	GET    /api/runs/{id}/report.html?window=...    self-contained printable HTML report (download)
+//	GET    /api/reports/capacity?from=&to=      model.CapacityReport: finished runs started in the
+//	                                         range (YYYY-MM-DD or RFC 3339; default last 30 days, at
+//	                                         most 366) with host, peak VUs, peak RPS, summary incl.
+//	                                         by_step; newest first, at most 1000 (truncated)
+//	POST   /api/runs/{id}/notify             {channel_id} -> 204: send a finished run to an enabled
+//	                                         notification channel now (Slack app channels get the
+//	                                         HTML report as a file); 409 unfinished run or disabled
+//	                                         channel, 502 delivery failed. Scope run.
+//	GET    /api/notify-targets               -> [{id, name, kind}] enabled channels (no secrets; scope read)
 //	GET    /api/runs/{id}/export.csv         per-second metric points (CSV)
 //	GET    /api/runs/{id}/export.json        {run, metrics, errors} (JSON download)
 //	GET    /api/compare?runs=a,b[,..6]&window=&tolerance=  -> model.CompareResult
 //	GET    /api/tests/{id}/trend?limit=30&window=   -> []model.TrendPoint (oldest first, finished runs)
-//	PUT    /api/tests/{id}/baseline          {"run_id": "..."} (or "" to clear) -> model.Test
+//	PUT    /api/tests/{id}/baseline          {"run_id": "..."} (a passed run; or "" to clear) -> model.Test
 //	GET    /api/reports/overview?days=30     -> model.Overview
 //
 //	Schedules (internal/scheduler; 503 when the server has no scheduler):

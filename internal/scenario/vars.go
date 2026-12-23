@@ -85,6 +85,14 @@ func (s *Scenario) CheckVars(columns []string, columnsKnown bool) []VarIssue {
 			authVars[strings.TrimSpace(x.Var)] = true
 		}
 	}
+	if a := s.Auth; a != nil && a.Type == AuthProfileType {
+		if s.ProfileVars == nil {
+			csvUnknown = true // the profile's variables are not known here
+		}
+		for _, v := range s.ProfileVars {
+			authVars[strings.TrimSpace(v)] = true
+		}
+	}
 	// Where each variable is extracted (first step index).
 	extractedAt := map[string]int{}
 	for i := range s.Steps {
@@ -99,7 +107,7 @@ func (s *Scenario) CheckVars(columns []string, columnsKnown bool) []VarIssue {
 	var out []VarIssue
 	check := func(path string, step int, tmpl string, defined map[string]bool) {
 		for _, v := range TemplateVars(tmpl) {
-			if csv[v] || defined[v] || v == "_auth_header" {
+			if csv[v] || defined[v] || v == "_auth_header" || strings.HasPrefix(v, "env.") {
 				continue
 			}
 			if j, ok := extractedAt[v]; ok && step >= 0 && j >= step {

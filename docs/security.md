@@ -39,7 +39,13 @@ Before any test against a shared or production system:
 
 That token is the master (admin) token. For CI and agents, mint scoped API tokens (`read`, `run`, `write`, `admin`) with `POST /api/tokens` instead; they are stored only as SHA-256 hashes, can expire, are revoked immediately with `DELETE /api/tokens/{id}`, and every run records who started it (`started_by`). See the README section "API tokens and audit".
 
-This is single-user auth, by design: there are no roles and no multi-tenancy, which are out of scope for v1. Port 8080 is plain HTTP. Put TLS in front of it (a reverse proxy, an ALB, or SSM port forwarding as described in docs/aws.md) whenever the network between you and the master is not trusted.
+With `-token` set, user accounts are active too: email and password sign-in with two roles, `superadmin` (admin scope) and `member` (write scope). Only superadmins manage users, API tokens of other users, the settings and the notification channels. There is no multi-tenancy. Port 8080 is plain HTTP. Put TLS in front of it (a reverse proxy, an ALB, or SSM port forwarding as described in docs/aws.md) whenever the network between you and the master is not trusted.
+
+## Settings and audit log
+
+The Settings screen (superadmins only; `/api/settings`, `/api/notifications` and `/api/audit` need admin scope) changes the colour palette, the target allowlist, the data retention, the public URL and the notification channels while the server runs. A value saved there wins over the flag or environment variable the server started with, and it is applied at once: the next run is checked against the new allowlist. The allowlist cannot be saved empty, and `*` (any host) needs an explicit confirmation.
+
+Every change to settings, notification channels, users and API tokens is recorded in the audit log (Settings > Activity, `GET /api/audit`): who, when, what. Sign-ins are recorded too: successful ones (`auth.login_succeeded`), failed ones (`auth.login_failed`, with the email as typed, cut to 254 characters; the entry is the same for an unknown email and a wrong password) and attempts refused because the email is temporarily locked (`auth.login_locked`). Sign-in entries carry the client address of the TCP connection; `X-Forwarded-For` is ignored, so behind a reverse proxy this is the proxy's address. Entries never contain secrets (webhook URLs, passwords, token secrets). The log is append-only through the API and is not pruned, neither by retention nor otherwise, so repeated failed sign-ins grow it. Runs are not part of it (runs record `started_by`).
 
 ## Worker authentication
 
@@ -49,9 +55,14 @@ The gRPC link is plaintext by default (`-insecure=true`). It is meant for a priv
 
 ## Data
 
-- **Scenarios and CSV files** are stored in the master's database: by default the SQLite file `goload.db` (`/data/goload.db` in Docker), or PostgreSQL when `GOLOAD_DB` points to one. CSV files can contain test credentials, so treat the database file and its backups as secrets: keep it on an encrypted volume (the AWS master's root volume is encrypted), readable only by the service user, and out of version control (`goload.db*` is in `.gitignore`). Use dedicated test accounts, never real users.
+- **Database connection string.** With PostgreSQL or SQL Server (docs/database.md) `GOLOAD_DB` holds the database password: pass it in the environment, never as `-db`, and use TLS to the database (`sslmode=require`, `encrypt=true`) unless it is on a private network. GoLoad logs only host and database.
+- **Scenarios and CSV files** are stored in the master's database: by default the SQLite file `goload.db` (`/data/goload.db` in Docker). CSV files can contain test credentials, so treat the database file and its backups as secrets: keep it on an encrypted volume (the AWS master's root volume is encrypted), readable only by the service user, and out of version control (`goload.db*` is in `.gitignore`). Use dedicated test accounts, never real users.
 - **Error samples:** at most 100 per run, each message capped at 1 KB. They may contain fragments of response bodies.
 - **Restarts:** runs that were active when the master restarted are marked `error`. They are not resumed.
+
+## Encrypting stored secrets
+
+Notification webhook URLs grant posting rights, so they can be encrypted at rest: set `GOLOAD_SECRET_KEY` to 32 random bytes (`openssl rand -base64 32`, or 64 hex characters). New and edited URLs are then stored as AES-256-GCM (`enc:v1:...`), and URLs stored earlier as plain text are encrypted once at the next start. Keep the key outside the database and outside the backups of the database: anyone with both can read the URLs. Without the key the encrypted channels cannot be read at all (the server then refuses to list them), so back the key up separately; if it is lost, delete the channels and add them again. Without `GOLOAD_SECRET_KEY` nothing changes and URLs stay plain text (the log says so at start). The SQLite, PostgreSQL and SQL Server stores encrypt; `-db memory` does not. User passwords and API tokens are hashed, not encrypted, and are unaffected. Scenario CSV files are not encrypted by this.
 
 ## Reporting
 

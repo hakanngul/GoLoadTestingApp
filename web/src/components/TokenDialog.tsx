@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { APIError, api } from '../api/client';
 import type { APIToken } from '../api/types';
 import { errorsFor, fieldErrors } from '../lib/schedule';
@@ -15,6 +16,8 @@ import {
   type TokenForm,
 } from '../lib/tokens';
 import { ErrorAlert, Icon, Modal } from './ui';
+import { useMe } from '../lib/me';
+import { scopeAllows } from '../lib/tokens';
 
 /** Copies text with the async clipboard API, falling back to execCommand. */
 export async function copyText(text: string): Promise<boolean> {
@@ -43,6 +46,7 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 function CopyBox({ text, label, mono = true }: { text: string; label: string; mono?: boolean }) {
+  const { t } = useTranslation(['settings', 'common']);
   const [state, setState] = useState<'idle' | 'ok' | 'fail'>('idle');
   const copy = async () => {
     setState((await copyText(text)) ? 'ok' : 'fail');
@@ -54,7 +58,8 @@ function CopyBox({ text, label, mono = true }: { text: string; label: string; mo
         {mono ? <code>{text}</code> : text}
       </pre>
       <button className="btn sm" onClick={copy}>
-        <Icon name={state === 'ok' ? 'check' : 'copy'} size={13} /> {state === 'ok' ? 'Copied' : state === 'fail' ? 'Press Ctrl+C' : 'Copy'}
+        <Icon name={state === 'ok' ? 'check' : 'copy'} size={13} />{' '}
+        {state === 'ok' ? t('common:actions.copied') : state === 'fail' ? t('settings:tokenDialog.pressCopy') : t('common:actions.copy')}
       </button>
     </div>
   );
@@ -62,12 +67,16 @@ function CopyBox({ text, label, mono = true }: { text: string; label: string; mo
 
 /** Creates an API token; after creation shows the secret exactly once. */
 export function TokenDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (t: APIToken) => void }) {
+  const { t } = useTranslation(['settings', 'common']);
   const [form, setForm] = useState<TokenForm>(emptyTokenForm);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [fe, setFe] = useState<Record<string, string[]>>({});
   const [created, setCreated] = useState<{ token: APIToken; secret: string } | null>(null);
   const set = (patch: Partial<TokenForm>) => setForm((f) => ({ ...f, ...patch }));
+  // A token cannot have more access than its creator.
+  const { me } = useMe();
+  const scopes = SCOPES.filter((s) => !me || scopeAllows(me.scope, s));
 
   const save = async () => {
     setError(null);
@@ -97,40 +106,45 @@ export function TokenDialog({ onClose, onCreated }: { onClose: () => void; onCre
       <Modal
         title={
           <span className="row" style={{ gap: 8 }}>
-            <Icon name="key" size={15} /> Token created
+            <Icon name="key" size={15} /> {t('tokenDialog.createdTitle')}
           </span>
         }
         onClose={onClose}
         width={620}
         footer={
           <button className="btn primary" onClick={onClose}>
-            Done
+            {t('common:actions.done')}
           </button>
         }
       >
         <div className="stack" style={{ gap: 14 }}>
           <div className="alert warn" role="alert">
-            <div className="alert-title">Copy it now — it won't be shown again</div>
-            Store the secret in a password manager or a CI secret. If you lose it, revoke the token and create a new one.
+            <div className="alert-title">{t('tokenDialog.copyNow')}</div>
+            {t('tokenDialog.copyNowBody')}
           </div>
           <div className="field">
             <div className="label">
-              Secret for <b>{created.token.name}</b> ({SCOPE_INFO[created.token.scope].label.toLowerCase()})
+              <Trans
+                t={t}
+                i18nKey="tokenDialog.secretFor"
+                values={{ name: created.token.name, scope: SCOPE_INFO[created.token.scope].label.toLowerCase() }}
+                components={{ b: <b /> }}
+              />
             </div>
-            <CopyBox text={created.secret} label="Token secret" />
+            <CopyBox text={created.secret} label={t('tokenDialog.secretLabel')} />
           </div>
           <div className="field">
-            <div className="label">MCP server (AI agents: Kiro, Claude Code)</div>
-            <CopyBox text={mcpSnippet(origin)} label="MCP command" />
+            <div className="label">{t('tokenDialog.mcpTitle')}</div>
+            <CopyBox text={mcpSnippet(origin)} label={t('tokenDialog.mcpLabel')} />
             <div className="hint">
-              Set the <code>GOLOAD_TOKEN</code> environment variable to the secret above.
+              <Trans t={t} i18nKey="tokenDialog.mcpHint" components={{ code: <code /> }} />
             </div>
           </div>
           <div className="field">
-            <div className="label">CI pipeline</div>
-            <CopyBox text={ciSnippet(origin)} label="CI snippet" />
+            <div className="label">{t('tokenDialog.ciTitle')}</div>
+            <CopyBox text={ciSnippet(origin)} label={t('tokenDialog.ciLabel')} />
             <div className="hint">
-              Save the secret as a CI secret named <code>GOLOAD_TOKEN</code>.
+              <Trans t={t} i18nKey="tokenDialog.ciHint" components={{ code: <code /> }} />
             </div>
           </div>
         </div>
@@ -142,7 +156,7 @@ export function TokenDialog({ onClose, onCreated }: { onClose: () => void; onCre
     <Modal
       title={
         <span className="row" style={{ gap: 8 }}>
-          <Icon name="key" size={15} /> New API token
+          <Icon name="key" size={15} /> {t('tokenDialog.newTitle')}
         </span>
       }
       onClose={onClose}
@@ -150,22 +164,22 @@ export function TokenDialog({ onClose, onCreated }: { onClose: () => void; onCre
       footer={
         <>
           <button className="btn" onClick={onClose}>
-            Cancel
+            {t('common:actions.cancel')}
           </button>
           <button className="btn primary" onClick={save} disabled={busy}>
-            <Icon name="check" size={13} /> {busy ? 'Creating…' : 'Create token'}
+            <Icon name="check" size={13} /> {busy ? t('tokenDialog.creating') : t('tokenDialog.create')}
           </button>
         </>
       }
     >
       <div className="stack" style={{ gap: 16 }}>
         <div className="field">
-          <label htmlFor="tok-name">Name</label>
+          <label htmlFor="tok-name">{t('tokenDialog.name')}</label>
           <input
             id="tok-name"
             className={`input ${errorsFor(fe, 'name').length ? 'invalid' : ''}`}
             maxLength={100}
-            placeholder="e.g. kiro-hakan or ci-main"
+            placeholder={t('tokenDialog.namePlaceholder')}
             value={form.name}
             onChange={(e) => set({ name: e.target.value })}
           />
@@ -174,15 +188,15 @@ export function TokenDialog({ onClose, onCreated }: { onClose: () => void; onCre
               {m}
             </div>
           ))}
-          <div className="hint">Shown as "started by" on runs, so use something that identifies the owner.</div>
+          <div className="hint">{t('tokenDialog.nameHint')}</div>
         </div>
 
         <div className="field">
           <div className="label" id="tok-scope-l">
-            Access
+            {t('tokenDialog.access')}
           </div>
           <div className="stack" style={{ gap: 8 }} role="radiogroup" aria-labelledby="tok-scope-l">
-            {SCOPES.map((s) => (
+            {scopes.map((s) => (
               <label key={s} htmlFor={`tok-scope-${s}`} className={`scope-card ${form.scope === s ? 'on' : ''}`}>
                 <input
                   id={`tok-scope-${s}`}
@@ -204,7 +218,7 @@ export function TokenDialog({ onClose, onCreated }: { onClose: () => void; onCre
             </div>
           ))}
           <div className="hint">
-            Recommended:{' '}
+            {t('tokenDialog.recommended')}{' '}
             {PRESETS.map((p, i) => (
               <span key={p.label}>
                 {i > 0 ? ' · ' : ''}
@@ -215,7 +229,7 @@ export function TokenDialog({ onClose, onCreated }: { onClose: () => void; onCre
         </div>
 
         <div className="field">
-          <label htmlFor="tok-exp">Expires</label>
+          <label htmlFor="tok-exp">{t('tokenDialog.expires')}</label>
           <select id="tok-exp" className="input" value={form.expiresDays} onChange={(e) => set({ expiresDays: Number(e.target.value) })}>
             {EXPIRY_OPTIONS.map((o) => (
               <option key={o.days} value={o.days}>
@@ -230,7 +244,7 @@ export function TokenDialog({ onClose, onCreated }: { onClose: () => void; onCre
           ))}
         </div>
 
-        <ErrorAlert error={error} title="Could not create the token" />
+        <ErrorAlert error={error} title={t('tokenDialog.createFailed')} />
       </div>
     </Modal>
   );

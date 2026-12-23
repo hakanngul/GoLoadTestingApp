@@ -211,3 +211,10 @@ func TestValidateWebhookURL(t *testing.T) {
 		}
 	}
 }
+
+func (f *fakeSender) SendRun(_ context.Context, c model.NotificationChannel, _ model.Run) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.got = append(f.got, c)
+	return f.fail
+}

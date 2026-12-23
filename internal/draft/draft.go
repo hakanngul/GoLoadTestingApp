@@ -192,7 +192,7 @@ func Build(a Answers) (Result, error) {
 			Name:      stepName(p, names),
 			Method:    "GET",
 			Path:      p,
-			ThinkTime: scenario.Duration{Duration: thinkTime},
+			ThinkTime: scenario.Think{Duration: thinkTime},
 			Assert:    []scenario.Assert{{Type: scenario.AssertStatus, Op: "eq", Value: "200"}},
 		})
 	}

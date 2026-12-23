@@ -34,7 +34,7 @@ func (s *server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Load != nil {
-		if details := scheduler.CheckLoad(req.Load, t.YAML); len(details) > 0 {
+		if details := scheduler.CheckRunLoad(req.Load, t.YAML); len(details) > 0 {
 			s.writeErr(w, r, &httpError{status: http.StatusBadRequest, msg: "invalid load override", details: details})
 			return
 		}

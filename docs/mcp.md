@@ -109,6 +109,7 @@ Enable it on the server:
 goloadtest serve -token "$GOLOAD_TOKEN" -mcp            # or GOLOAD_MCP=1
 goloadtest serve -token "$GOLOAD_TOKEN" -mcp -mcp-read-only -mcp-max-users 20 -mcp-max-duration 5m
 ```
+For local development, `make serve` enables it by default together with auth: it uses `GOLOAD_TOKEN` when set, otherwise a token generated once into `.env.goload-token` (git-ignored). `GOLOAD_MCP=0 make serve` turns MCP off. The binary itself keeps MCP off unless `-mcp` / `GOLOAD_MCP` is given.
 
 The endpoint is `/mcp` (MCP Streamable HTTP). Flags: `-mcp`, `-mcp-read-only`, `-mcp-max-users` (default 50), `-mcp-max-duration` (default 10m). The tools, caps and read-only behavior are the same as for `goloadtest mcp`.
 

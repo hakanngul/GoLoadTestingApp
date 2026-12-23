@@ -19,11 +19,18 @@ const (
 	// AuthLoginStep is the step name under which login requests are
 	// reported. Scenario steps must not use it while auth is configured.
 	AuthLoginStep = "auth:login"
+	// MaxProfileNameLen is the longest auth profile name.
+	MaxProfileNameLen = 100
 )
 
 // InjectEnabled reports whether the auth header is added to every step
-// (Inject nil or true).
-func (a *Auth) InjectEnabled() bool { return a.Inject == nil || *a.Inject }
+// (Inject nil or true). A profile injects only when Value is set.
+func (a *Auth) InjectEnabled() bool {
+	if a.Type == AuthProfileType && a.Value == "" {
+		return false
+	}
+	return a.Inject == nil || *a.Inject
+}
 
 // ValueTemplate returns the header value template that is rendered with
 // the iteration variables. For bearer auth every {{token}} in Value is
@@ -51,6 +58,10 @@ func (a *Auth) ValueTemplate() string {
 // type are left alone so Validate can report them.
 func (a *Auth) applyDefaults() {
 	a.Type = AuthType(strings.ToLower(strings.TrimSpace(string(a.Type))))
+	a.Profile = strings.TrimSpace(a.Profile)
+	if a.Type == "" && a.Profile != "" {
+		a.Type = AuthProfileType
+	}
 	if a.Header == "" {
 		a.Header = DefaultAuthHeader
 	}
@@ -101,9 +112,9 @@ func (s *Scenario) validateAuth() []error {
 	}
 
 	switch a.Type {
-	case AuthLogin, AuthBearer, AuthBasic:
+	case AuthLogin, AuthBearer, AuthBasic, AuthProfileType:
 	default:
-		add("auth.type", "must be one of login, bearer, basic; got %q", a.Type)
+		add("auth.type", "must be one of login, bearer, basic, profile; got %q", a.Type)
 		return errs
 	}
 
@@ -127,6 +138,9 @@ func (s *Scenario) validateAuth() []error {
 		notFor("username", a.Username != "")
 		notFor("password", a.Password != "")
 	}
+	if a.Type != AuthProfileType {
+		notFor("profile", a.Profile != "")
+	}
 
 	switch a.Type {
 	case AuthLogin:
@@ -147,7 +161,7 @@ func (s *Scenario) validateAuth() []error {
 			add("auth.login.type", "must be http; got %q", l.Type)
 			break
 		}
-		if l.ThinkTime.Duration != 0 {
+		if !l.ThinkTime.IsZero() {
 			add("auth.login.think_time", "not supported on the login step")
 		}
 		errs = append(errs, validateStep("auth.login", l)...)
@@ -171,6 +185,12 @@ func (s *Scenario) validateAuth() []error {
 			if !found {
 				add("auth.login.extract", "the default auth.value %q needs an extract with var: token (or set auth.value to use another variable)", DefaultAuthValue)
 			}
+		}
+	case AuthProfileType:
+		if a.Profile == "" {
+			add("auth.profile", "required for type profile (the name of an auth profile in Settings)")
+		} else if len(a.Profile) > MaxProfileNameLen {
+			add("auth.profile", "must be at most %d characters", MaxProfileNameLen)
 		}
 	case AuthBearer:
 		if strings.TrimSpace(a.Token) == "" {

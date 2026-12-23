@@ -13,9 +13,11 @@ import (
 type TokenStore interface {
 	// ListTokens returns every token, newest created first.
 	ListTokens(ctx context.Context) ([]model.APIToken, error)
-	// CreateToken stores t (Name, Scope, Prefix, ExpiresAt as given) with
-	// a fresh ID, CreatedAt (when zero) and the secret's hash. Duplicate
-	// name or hash: ErrConflict. The stored token is returned.
+	// CreateToken stores t (Name, Scope, Prefix, ExpiresAt, OwnerID as
+	// given) with a fresh ID, CreatedAt (when zero) and the secret's hash.
+	// Duplicate name or hash: ErrConflict; unknown owner: ErrNotFound. The
+	// stored token is returned. Every read fills OwnerEmail and OwnerRole
+	// from the owner's current account.
 	CreateToken(ctx context.Context, t model.APIToken, hash string) (model.APIToken, error)
 	// TokenByHash returns the token whose secret hashes to hash, or
 	// ErrNotFound. Expiry is not checked here.
@@ -29,5 +31,4 @@ type TokenStore interface {
 var (
 	_ TokenStore = (*Memory)(nil)
 	_ TokenStore = (*SQLite)(nil)
-	_ TokenStore = (*Postgres)(nil)
 )

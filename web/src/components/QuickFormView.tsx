@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import type { FileInfo } from '../api/types';
 import { fmtBytes, fmtSeconds } from '../lib/format';
 import {
@@ -18,8 +19,10 @@ import {
 } from '../lib/quick';
 import { stagesToProfile, type ScenarioForm } from '../lib/scenario';
 import { ProfileChart } from './charts';
+import { EnvUrlChips } from './EnvUrlChips';
+import { TestNameFields } from './TestNameFields';
 import { KVEditor } from './KVEditor';
-import { Icon } from './ui';
+import { FieldErr, Icon } from './ui';
 
 type QMutator = (fn: (q: QuickForm) => void) => void;
 
@@ -50,6 +53,7 @@ function DurInput({
   disabled?: boolean;
   ariaLabel: string;
 }) {
+  const { t } = useTranslation(['tests', 'common']);
   const bad = value.value.trim() !== '' && !(Number(value.value) >= 0);
   return (
     <div className="dur-input">
@@ -66,14 +70,14 @@ function DurInput({
       />
       <select
         className="input"
-        aria-label={`${ariaLabel} unit`}
+        aria-label={t('quick.unitOf', { label: ariaLabel })}
         disabled={disabled}
         value={value.unit}
         onChange={(e) => onChange({ ...value, unit: e.target.value as DurUnit })}
       >
         {DUR_UNITS.map((u) => (
           <option key={u} value={u}>
-            {u === 's' ? 'sec' : u === 'm' ? 'min' : 'hours'}
+            {t(`quick.unit.${u}`)}
           </option>
         ))}
       </select>
@@ -81,9 +85,6 @@ function DurInput({
   );
 }
 
-function FieldErr({ msg }: { msg?: string }) {
-  return msg ? <div className="field-err">{msg}</div> : null;
-}
 
 /** Shows what a login response must look like for a dot path, e.g. data.token. */
 function exampleResponse(path: string): string {
@@ -111,6 +112,7 @@ export function QuickFormView({
   saved: boolean;
   onShowFiles: () => void;
 }) {
+  const { t } = useTranslation(['tests', 'common']);
   const issues = quickIssues(quick);
   const split = splitUrl(quick.url, form.target.base_url);
   const unit = quick.mode === 'vus' ? 'VUs' : 'req/s';
@@ -127,20 +129,18 @@ export function QuickFormView({
   return (
     <div className="stack quick-form" style={{ gap: 12 }}>
       {/* ---------------- request ---------------- */}
-      <Card title="Request" sub="The endpoint to load test">
+      <Card title={t('quick.request')} sub={t('quick.requestSub')}>
         <div className="form-grid">
           <div className="field span-12">
-            <label htmlFor="q-name">Test name</label>
-            <input
-              id="q-name"
-              className="input"
+            <TestNameFields
+              idPrefix="q-name"
               value={quick.name}
-              placeholder="e.g. product-list"
-              onChange={(e) => set((q) => void (q.name = e.target.value))}
+              namePlaceholder={t('quick.testNamePlaceholder')}
+              onChange={(v) => set((q) => void (q.name = v))}
             />
           </div>
           <div className="field span-2">
-            <label htmlFor="q-method">Method</label>
+            <label htmlFor="q-method">{t('quick.method')}</label>
             <select
               id="q-method"
               className="input mono"
@@ -166,16 +166,22 @@ export function QuickFormView({
               <FieldErr msg={issues.url} />
             ) : split.ok && quick.url.trim() ? (
               <div className="hint url-split">
-                host <code>{split.base}</code> · path <code>{split.path}</code>
+                <Trans
+                  t={t}
+                  i18nKey="quick.urlSplit"
+                  values={{ host: split.base, path: split.path }}
+                  components={{ code: <code /> }}
+                />
               </div>
             ) : (
-              <div className="hint">Paste the full address. {'{{variables}}'} from a CSV file are allowed.</div>
+              <div className="hint">{t('quick.urlHint', { vars: '{{variables}}' })}</div>
             )}
+            <EnvUrlChips value={quick.url} onPick={(url) => set((q) => void (q.url = url))} />
           </div>
           {quick.method !== 'GET' && (
             <div className="field span-12">
               <label htmlFor="q-body">
-                JSON body <span className="label-opt">optional</span>
+                {t('quick.jsonBody')} <span className="label-opt">{t('common:misc.optional')}</span>
               </label>
               <textarea
                 id="q-body"
@@ -189,7 +195,7 @@ export function QuickFormView({
                 <FieldErr msg={issues.body} />
               ) : (
                 <div className="hint">
-                  Sent with <code>Content-Type: application/json</code> (set automatically).
+                  <Trans t={t} i18nKey="quick.bodyHint" components={{ code: <code /> }} />
                 </div>
               )}
             </div>
@@ -197,9 +203,9 @@ export function QuickFormView({
         </div>
         <details className="quick-more" open={quick.headers.length > 0 ? true : undefined}>
           <summary>
-            Headers <span className="muted">({quick.headers.length})</span>
+            {t('quick.headers')} <span className="muted">({quick.headers.length})</span>
             <span className="hint" style={{ fontWeight: 400 }}>
-              — sent with every request, including login
+              — {t('quick.headersHint')}
             </span>
           </summary>
           <div style={{ paddingTop: 8 }}>
@@ -210,13 +216,13 @@ export function QuickFormView({
 
       {/* ---------------- load ---------------- */}
       <Card
-        title="Load"
+        title={t('quick.load')}
         extra={
-          <div className="segmented" role="radiogroup" aria-label="Load type">
+          <div className="segmented" role="radiogroup" aria-label={t('quick.loadType')}>
             {(
               [
-                ['vus', 'Virtual users'],
-                ['rps', 'Requests per second'],
+                ['vus', t('quick.modeVus')],
+                ['rps', t('quick.modeRps')],
               ] as const
             ).map(([m, label]) => (
               <button
@@ -235,7 +241,7 @@ export function QuickFormView({
         <div className="quick-load">
           <div className="quick-load-fields">
             <div className="field">
-              <label htmlFor="q-target">{quick.mode === 'vus' ? 'Virtual users' : 'Requests per second'}</label>
+              <label htmlFor="q-target">{quick.mode === 'vus' ? t('quick.modeVus') : t('quick.modeRps')}</label>
               <div className="row" style={{ gap: 6 }}>
                 <input
                   id="q-target"
@@ -249,18 +255,16 @@ export function QuickFormView({
                 <span className="muted">{unit}</span>
               </div>
               <div className="hint">
-                {quick.mode === 'vus'
-                  ? 'Users that each send requests back to back.'
-                  : 'New requests started every second, however slow the server gets.'}
+                {quick.mode === 'vus' ? t('quick.hintVus') : t('quick.hintRps')}
               </div>
             </div>
             <div className="field">
-              <label>Ramp-up</label>
-              <DurInput ariaLabel="Ramp-up" value={quick.rampUp} onChange={(d) => set((q) => void (q.rampUp = d))} />
+              <label>{t('quick.rampUp')}</label>
+              <DurInput ariaLabel={t('quick.rampUp')} value={quick.rampUp} onChange={(d) => set((q) => void (q.rampUp = d))} />
             </div>
             <div className="field">
-              <label>Hold</label>
-              <DurInput ariaLabel="Hold" value={quick.hold} onChange={(d) => set((q) => void (q.hold = d))} />
+              <label>{t('quick.hold')}</label>
+              <DurInput ariaLabel={t('quick.hold')} value={quick.hold} onChange={(d) => set((q) => void (q.hold = d))} />
             </div>
             <div className="field">
               <label className="checkbox label-check">
@@ -269,10 +273,10 @@ export function QuickFormView({
                   checked={quick.rampDownOn}
                   onChange={(e) => set((q) => void (q.rampDownOn = e.target.checked))}
                 />
-                Ramp-down
+                {t('quick.rampDown')}
               </label>
               <DurInput
-                ariaLabel="Ramp-down"
+                ariaLabel={t('quick.rampDown')}
                 disabled={!quick.rampDownOn}
                 value={quick.rampDown}
                 onChange={(d) => set((q) => void (q.rampDown = d))}
@@ -282,10 +286,10 @@ export function QuickFormView({
           <div className="quick-preview">
             <div className="row" style={{ justifyContent: 'space-between', marginBottom: 2 }}>
               <span className="label" style={{ margin: 0 }}>
-                Preview
+                {t('quick.preview')}
               </span>
               <span className="muted num" style={{ fontSize: 12 }}>
-                peak {profile.peak} {unit} · {fmtSeconds(totalS)}
+                {t('quick.peak', { peak: profile.peak, unit, time: fmtSeconds(totalS) })}
               </span>
             </div>
             <ProfileChart points={profile.points} unit={unit} height={150} />
@@ -293,25 +297,25 @@ export function QuickFormView({
         </div>
       </Card>
 
-      {/* ---------------- pass criteria ---------------- */}
-      <Card title="Pass criteria" sub="The run fails when a checked rule is broken">
+      {/* ---------------- thresholds ---------------- */}
+      <Card title={t('quick.thresholds')} sub={t('quick.thresholdsSub')}>
         <div className="criteria">
           <label className="criterion">
             <input type="checkbox" checked={quick.checkStatus} onChange={(e) => set((q) => void (q.checkStatus = e.target.checked))} />
-            <span>Response status is</span>
+            <span>{t('quick.statusIs')}</span>
             <input
               className="input num"
               style={{ width: 80 }}
               disabled={!quick.checkStatus}
               value={quick.status}
-              aria-label="Expected status"
+              aria-label={t('quick.expectedStatus')}
               onChange={(e) => set((q) => void (q.status = e.target.value))}
             />
-            <span className="hint">other statuses count as errors</span>
+            <span className="hint">{t('quick.otherStatuses')}</span>
           </label>
           <label className="criterion">
             <input type="checkbox" checked={quick.checkP95} onChange={(e) => set((q) => void (q.checkP95 = e.target.checked))} />
-            <span>95% of requests faster than</span>
+            <span>{t('quick.p95Faster')}</span>
             <input
               className="input num"
               type="number"
@@ -319,14 +323,14 @@ export function QuickFormView({
               style={{ width: 90 }}
               disabled={!quick.checkP95}
               value={quick.p95Ms}
-              aria-label="p95 limit in milliseconds"
+              aria-label={t('quick.p95Limit')}
               onChange={(e) => set((q) => void (q.p95Ms = e.target.value))}
             />
             <span className="muted">ms</span>
           </label>
           <label className="criterion">
             <input type="checkbox" checked={quick.checkErrors} onChange={(e) => set((q) => void (q.checkErrors = e.target.checked))} />
-            <span>Error rate below</span>
+            <span>{t('quick.errorBelow')}</span>
             <input
               className="input num"
               type="number"
@@ -336,7 +340,7 @@ export function QuickFormView({
               style={{ width: 90 }}
               disabled={!quick.checkErrors}
               value={quick.errorPct}
-              aria-label="Error rate limit in percent"
+              aria-label={t('quick.errorLimit')}
               onChange={(e) => set((q) => void (q.errorPct = e.target.value))}
             />
             <span className="muted">%</span>
@@ -346,23 +350,23 @@ export function QuickFormView({
 
       {/* ---------------- auth ---------------- */}
       <Card
-        title="Authentication"
-        sub={a.type === 'none' ? 'optional' : undefined}
+        title={t('quick.authentication')}
+        sub={a.type === 'none' ? t('common:misc.optional') : undefined}
         extra={
-          <div className="segmented" role="radiogroup" aria-label="Authentication">
+          <div className="segmented" role="radiogroup" aria-label={t('quick.authentication')}>
             {(
               [
-                ['none', 'None'],
-                ['bearer', 'Bearer token'],
-                ['login', 'Login request'],
+                ['none', t('quick.authNone')],
+                ['bearer', t('quick.authBearer')],
+                ['login', t('quick.authLogin')],
               ] as [QuickAuthType, string][]
-            ).map(([t, label]) => (
+            ).map(([ty, label]) => (
               <button
-                key={t}
+                key={ty}
                 role="radio"
-                aria-checked={a.type === t}
-                className={a.type === t ? 'on' : ''}
-                onClick={() => set((q) => void (q.auth.type = t))}
+                aria-checked={a.type === ty}
+                className={a.type === ty ? 'on' : ''}
+                onClick={() => set((q) => void (q.auth.type = ty))}
               >
                 {label}
               </button>
@@ -372,15 +376,14 @@ export function QuickFormView({
       >
         {a.type === 'none' && (
           <div className="hint">
-            The endpoint is public. Pick <strong>Bearer token</strong> if you already have a token, or{' '}
-            <strong>Login request</strong> to log in first and reuse the token.
+            <Trans t={t} i18nKey="quick.authNoneHint" components={{ b: <strong /> }} />
           </div>
         )}
 
         {a.type === 'bearer' && (
           <div className="stack" style={{ gap: 10 }}>
             <div className="field">
-              <label htmlFor="q-token">Token</label>
+              <label htmlFor="q-token">{t('quick.token')}</label>
               <input
                 id="q-token"
                 className="input mono"
@@ -397,7 +400,7 @@ export function QuickFormView({
           <div className="stack" style={{ gap: 14 }}>
             <div className="form-grid">
               <div className="field span-2">
-                <label htmlFor="q-login-method">Method</label>
+                <label htmlFor="q-login-method">{t('quick.method')}</label>
                 <select
                   id="q-login-method"
                   className="input mono"
@@ -409,9 +412,9 @@ export function QuickFormView({
                 </select>
               </div>
               <div className="field span-10">
-                <label htmlFor="q-login-path">Login URL</label>
+                <label htmlFor="q-login-path">{t('quick.loginUrl')}</label>
                 <div className={`input-addon ${issues.loginPath ? 'invalid' : ''}`}>
-                  <span className="addon mono" title="Same host as the request">
+                  <span className="addon mono" title={t('quick.sameHost')}>
                     {host}
                   </span>
                   <input
@@ -427,12 +430,12 @@ export function QuickFormView({
             </div>
 
             <div className="field">
-              <label>Credentials</label>
+              <label>{t('quick.credentials')}</label>
               <div className="choice-row">
                 {(
                   [
-                    ['csv', 'Users from a CSV file', 'Each virtual user logs in with its own account'],
-                    ['fixed', 'One fixed account', 'Everyone uses the same username and password'],
+                    ['csv', t('quick.credCsv'), t('quick.credCsvDesc')],
+                    ['fixed', t('quick.credFixed'), t('quick.credFixedDesc')],
                   ] as [CredMode, string, string][]
                 ).map(([m, title, desc]) => (
                   <button
@@ -460,7 +463,7 @@ export function QuickFormView({
             {a.credMode === 'csv' ? (
               <div className="form-grid">
                 <div className="field span-7">
-                  <label htmlFor="q-login-body">Login body (JSON template)</label>
+                  <label htmlFor="q-login-body">{t('quick.loginBody')}</label>
                   <textarea
                     id="q-login-body"
                     className={`input mono ${issues.loginBody ? 'invalid' : ''}`}
@@ -480,16 +483,16 @@ export function QuickFormView({
                               <code>{`{{${v}}}`}</code>
                             </span>
                           ))}{' '}
-                          {csvVars.length === 1 ? 'is' : 'are'} filled from the CSV columns of the same name.
+                          {t('quick.filledFromCsv', { count: csvVars.length })}
                         </>
                       ) : (
-                        'No {{variables}} — every user sends this exact body.'
+                        t('quick.noVariables', { vars: '{{variables}}' })
                       )}
                     </div>
                   )}
                 </div>
                 <div className="field span-5">
-                  <label htmlFor="q-csv">Users file</label>
+                  <label htmlFor="q-csv">{t('quick.usersFile')}</label>
                   <input
                     id="q-csv"
                     className={`input mono ${issues.csv ? 'invalid' : ''}`}
@@ -505,26 +508,45 @@ export function QuickFormView({
                       <div>
                         {csvFile ? (
                           <>
-                            <strong className="mono">{csvFile.name}</strong> attached ({fmtBytes(csvFile.size)})
+                            <Trans
+                              t={t}
+                              i18nKey="quick.csvAttached"
+                              values={{ name: csvFile.name, size: fmtBytes(csvFile.size) }}
+                              components={{ mono: <strong className="mono" /> }}
+                            />
                           </>
                         ) : saved ? (
                           <>
-                            Upload <strong className="mono">{a.csvFile || 'users.csv'}</strong> in{' '}
-                            <button className="linklike" onClick={onShowFiles}>
-                              Data files →
-                            </button>
+                            <Trans
+                              t={t}
+                              i18nKey="quick.csvUpload"
+                              values={{ name: a.csvFile || 'users.csv' }}
+                              components={{
+                                mono: <strong className="mono" />,
+                                files: <button className="linklike" onClick={onShowFiles} />,
+                              }}
+                            />
                           </>
                         ) : (
                           <>
-                            Create the test, then upload <strong className="mono">{a.csvFile || 'users.csv'}</strong> in{' '}
-                            <button className="linklike" onClick={onShowFiles}>
-                              Data files →
-                            </button>
+                            <Trans
+                              t={t}
+                              i18nKey="quick.csvCreateUpload"
+                              values={{ name: a.csvFile || 'users.csv' }}
+                              components={{
+                                mono: <strong className="mono" />,
+                                files: <button className="linklike" onClick={onShowFiles} />,
+                              }}
+                            />
                           </>
                         )}
                         <div className="hint">
-                          Header row with columns <code>{csvVars.join(',')}</code>, one account per line. Rows are used
-                          in order.
+                          <Trans
+                            t={t}
+                            i18nKey="quick.csvFormat"
+                            values={{ cols: csvVars.join(',') }}
+                            components={{ code: <code /> }}
+                          />
                         </div>
                       </div>
                     </div>
@@ -534,7 +556,7 @@ export function QuickFormView({
             ) : (
               <div className="form-grid">
                 <div className="field span-3">
-                  <label htmlFor="q-ufield">Username field</label>
+                  <label htmlFor="q-ufield">{t('quick.usernameField')}</label>
                   <input
                     id="q-ufield"
                     className="input mono"
@@ -543,7 +565,7 @@ export function QuickFormView({
                   />
                 </div>
                 <div className="field span-3">
-                  <label htmlFor="q-user">Username</label>
+                  <label htmlFor="q-user">{t('quick.username')}</label>
                   <input
                     id="q-user"
                     className="input mono"
@@ -552,7 +574,7 @@ export function QuickFormView({
                   />
                 </div>
                 <div className="field span-3">
-                  <label htmlFor="q-pfield">Password field</label>
+                  <label htmlFor="q-pfield">{t('quick.passwordField')}</label>
                   <input
                     id="q-pfield"
                     className="input mono"
@@ -561,7 +583,7 @@ export function QuickFormView({
                   />
                 </div>
                 <div className="field span-3">
-                  <label htmlFor="q-pass">Password</label>
+                  <label htmlFor="q-pass">{t('quick.password')}</label>
                   <input
                     id="q-pass"
                     className="input mono"
@@ -572,14 +594,14 @@ export function QuickFormView({
                   />
                 </div>
                 <div className="hint span-12">
-                  Stored in the scenario YAML as plain text — use a dedicated test account.
+                  {t('quick.plainTextWarning')}
                 </div>
               </div>
             )}
 
             <div className="form-grid">
               <div className="field span-6">
-                <label htmlFor="q-token-path">Token in the login response</label>
+                <label htmlFor="q-token-path">{t('quick.tokenInResponse')}</label>
                 <input
                   id="q-token-path"
                   className="input mono"
@@ -600,27 +622,32 @@ export function QuickFormView({
                 </div>
                 {exampleResponse(a.tokenPath) && (
                   <div className="hint">
-                    Expects a JSON response like <code>{exampleResponse(a.tokenPath)}</code>
+                    <Trans
+                      t={t}
+                      i18nKey="quick.expectsJson"
+                      values={{ example: exampleResponse(a.tokenPath) }}
+                      components={{ code: <code /> }}
+                    />
                   </div>
                 )}
               </div>
               <div className="field span-6">
-                <label>Log in</label>
+                <label>{t('quick.logIn')}</label>
                 <select
                   className="input"
                   value={a.scope}
                   onChange={(e) => set((q) => void (q.auth.scope = e.target.value as 'per_user' | 'shared'))}
                 >
-                  <option value="per_user">Once per user (each account logs in once)</option>
-                  <option value="shared">Once in total (one shared login)</option>
+                  <option value="per_user">{t('quick.oncePerUser')}</option>
+                  <option value="shared">{t('quick.onceTotal')}</option>
                 </select>
                 <div className="row" style={{ gap: 8, marginTop: 6 }}>
                   <span className="hint" style={{ whiteSpace: 'nowrap' }}>
-                    Log in again after
+                    {t('quick.refresh')}
                   </span>
                   <DurInput
-                    ariaLabel="Re-login after"
-                    placeholder="never"
+                    ariaLabel={t('quick.reLoginAfter')}
+                    placeholder={t('form.never')}
                     value={a.refresh}
                     onChange={(d) => set((q) => void (q.auth.refresh = d))}
                   />
@@ -636,10 +663,11 @@ export function QuickFormView({
 }
 
 function HeaderPreview({ value }: { value: string }) {
+  const { t } = useTranslation(['tests', 'common']);
   return (
     <div className="auth-preview">
       <span className="label" style={{ margin: 0 }}>
-        Added to every request
+        {t('quick.addedToEvery')}
       </span>
       <code>Authorization: {value}</code>
     </div>

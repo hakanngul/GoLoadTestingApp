@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,7 +164,7 @@ func TestListToolsAndReadOnly(t *testing.T) {
 
 	mutating := []string{"create_test", "update_test", "start_run", "stop_run", "set_baseline", "create_suite", "run_suite", "stop_suite_run"}
 	reading := []string{"list_tests", "get_test", "validate_test", "try_test", "list_runs", "get_run", "wait_run", "get_report", "compare_runs",
-		"list_suites", "get_suite", "get_suite_run", "wait_suite_run", "list_schedules", "get_server_info", "draft_test", "discover_links"}
+		"list_suites", "get_suite", "get_suite_run", "wait_suite_run", "list_schedules", "list_auth_profiles", "get_server_info", "draft_test", "discover_links"}
 	has := func(set []string, n string) bool {
 		for _, s := range set {
 			if s == n {
@@ -586,5 +587,27 @@ func TestOutputsAreCompact(t *testing.T) {
 	}
 	if strings.Contains(text, "histogram") || strings.Contains(text, "\"yaml\"") {
 		t.Errorf("report carries bulk data: %s", text)
+	}
+}
+
+func TestPublicURLFuncIsLive(t *testing.T) {
+	var mu sync.Mutex
+	pub := "https://first.example"
+	e := newEnv(t, func(o *Options) {
+		o.PublicURL = "https://static.example"
+		o.PublicURLFunc = func() string { mu.Lock(); defer mu.Unlock(); return pub }
+	})
+	set := func(v string) { mu.Lock(); pub = v; mu.Unlock() }
+
+	if out, _ := e.call("get_server_info", map[string]any{}); out["server_url"] != "https://first.example" {
+		t.Errorf("server_url = %v, want the func's value over PublicURL", out["server_url"])
+	}
+	set("https://second.example/")
+	if out, _ := e.call("get_server_info", map[string]any{}); out["server_url"] != "https://second.example" {
+		t.Errorf("server_url after change = %v, want https://second.example", out["server_url"])
+	}
+	set("")
+	if out, _ := e.call("get_server_info", map[string]any{}); out["server_url"] != e.api.URL {
+		t.Errorf("server_url with empty func = %v, want Client.BaseURL %q", out["server_url"], e.api.URL)
 	}
 }

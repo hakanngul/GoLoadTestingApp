@@ -21,14 +21,31 @@ import (
 //
 // Errors: *ValidationError for an invalid scenario, ErrShuttingDown.
 func (m *Manager) Try(ctx context.Context, test model.Test) (model.TryResult, error) {
+	return m.TryIn(ctx, test, "")
+}
+
+// TryIn is Try in an environment (its name, "" = the default one): the
+// request goes to that environment's addresses, like a run.
+func (m *Manager) TryIn(ctx context.Context, test model.Test, environment string) (model.TryResult, error) {
 	if m.isClosed() {
 		return model.TryResult{}, ErrShuttingDown
+	}
+	_, target, err := m.applyEnvironment(ctx, &test, environment)
+	if err != nil {
+		return model.TryResult{}, err
 	}
 	sc, err := scenario.Parse([]byte(test.YAML))
 	if err != nil {
 		return model.TryResult{}, newValidationError(err)
 	}
 	opts := trial.Options{Allow: m.allow, ColumnsKnown: true}
+	if a := sc.Auth; a != nil && a.Type == scenario.AuthProfileType {
+		src, err := m.profileSource(ctx, a.Profile, target)
+		if err != nil {
+			return model.TryResult{}, err
+		}
+		opts.Auth = src
+	}
 	if sc.Data != nil {
 		opts.ColumnsKnown = false
 		name := filepath.Base(sc.Data.File)

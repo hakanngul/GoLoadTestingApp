@@ -22,13 +22,13 @@ Top level keys: `name`, `target`, `load`, `data`, `auth`, `steps`, `thresholds`,
 
 - `target.base_url` (required, absolute http/https), `headers`, `timeout` (default 30s). Cookies are kept per virtual user and redirects are followed by default.
 - `load.model`: `closed` = a fixed number of users looping (stage `target` = users); `open` = arrival rate (stage `target` = iterations per second; `max_vus` caps concurrency). Stages ramp linearly from the previous target (0 at first). Prefer `closed` for "N people at the same time".
-- `steps`: each has `name`, `method` (default GET), `path` (relative to base_url, may use `{{var}}`), optional `headers`, `body`, `think_time`, `extract`, `assert`.
+- `steps`: each has `name`, `method` (default GET), `path` (relative to base_url, may use `{{var}}`), optional `headers`, `body`, `think_time` (a pause after the step: `3s`, or a random range `1s-5s` drawn on every run of the step, like Locust's `between(1, 5)`), `extract`, `assert`.
 - `extract`: `var`, `from` (`json` dot path like `data.items[0].id`, `header`, `regex` with first capture group), `expr`. Later steps use `{{var}}`.
 - `assert`: `type` is `status`, `json` (with `expr`), `duration`, `body_contains`; `op` defaults to `eq` (also ne, lt, lte, gt, gte, contains); `value` is always a string.
 - `thresholds`: `metric` is `latency.p50|p90|p95|p99|mean|max` (milliseconds), `error_rate` (fraction, 0.01 = 1%) or `rps`; `op` is lt, lte, gt, gte.
 - `regression`: compares the run with the test's baseline; metrics `p50_ms p90_ms p95_ms p99_ms mean_ms max_ms error_rate rps`; set exactly one of `max_increase_pct`, `max_increase`, `max_decrease_pct`, `max_decrease`.
 - `data`: `file` (CSV, header row = variable names) and `mode` (`sequential`, `random`, `unique`). The file is stored with the test; it does not have to exist when you only validate.
-- `auth`: `type: login` (log in once per user and reuse the token), `bearer`, or `basic`. With a token, the login step extracts it (`var: token`) and it is injected as `Authorization: Bearer {{token}}` into every step. A login that only sets a session cookie needs no `extract`: set `inject: false` (the cookies are replayed for each user).
+- `auth`: `profile: <name>` (a shared login managed on the server; see `list_auth_profiles`), `type: login` (log in once per user and reuse the token), `bearer`, or `basic`. With a token, the login step extracts it (`var: token`) and it is injected as `Authorization: Bearer {{token}}` into every step. A login that only sets a session cookie needs no `extract`: set `inject: false` (the cookies are replayed for each user).
 
 Example 1: closed model, simple page checks (what a "load" draft looks like).
 
@@ -157,12 +157,15 @@ thresholds:
     value: 1000
 ```
 
+If the server already has an auth profile for the system (`list_auth_profiles`), prefer it over writing a login: `auth: {profile: shop-stage}` and use the profile's variables in the steps, for example `headers: {token: "{{token}}"}`. The server logs in once, before the run, and shares the login with every test, suite and worker; repeated `try_test` calls reuse it too. No passwords go into the test. Profiles are created by an administrator in the UI (Settings › Auth profiles); if none fits, ask the user instead of putting real credentials in the YAML.
+
 Login forms that post form data (not JSON) use `Content-Type: application/x-www-form-urlencoded` and a body like `username={{username}}&password={{password}}`. `draft_test` with `login{...}` builds this for you.
 
 ## Reading try_test hints
 
 - Redirect to a different host (for example example.com to www.example.com): set `base_url` to the final host and try again. Tell the user you changed it.
-- 401 or 403: the page needs login (or blocks automation). Ask the user whether a test account exists; add `auth` with a data file.
+- 401 or 403: the page needs login (or blocks automation). Check `list_auth_profiles` for a matching profile; otherwise ask the user whether a test account exists and add `auth` with a data file.
+- "auth.profile ... could not log in": the profile's login failed (wrong password, rate limit, captcha). Tell the user to check the profile in Settings › Auth profiles ("Try login"); do not retry in a loop.
 - 429, a challenge page, or a WAF/CDN block (Cloudflare, Akamai): the site is rate-limiting or filtering the load generator. Do not try to evade it. Ask the user to allow the GoLoad worker IPs, or to test a staging environment.
 - 404: wrong path; use `discover_links` to find real ones.
 - Slow single iteration (seconds): warn that heavy load may hurt; start with a small run.

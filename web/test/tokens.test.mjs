@@ -21,7 +21,7 @@ import {
 } from '../src/lib/tokens.ts';
 
 test('formatStartedBy', () => {
-  assert.equal(formatStartedBy('token:kiro-hakan'), 'kiro-hakan (token)');
+  assert.equal(formatStartedBy('token:kiro-user'), 'kiro-user (token)');
   assert.equal(formatStartedBy('schedule:Nightly'), 'Nightly (schedule)');
   assert.equal(formatStartedBy('schedule:Nightly: soak'), 'Nightly: soak (schedule)');
   assert.equal(formatStartedBy('admin'), 'admin');

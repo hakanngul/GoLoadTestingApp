@@ -376,7 +376,7 @@ func TestContextCancelNoFailureResult(t *testing.T) {
 	}
 
 	// Cancel during think time: first result reported, nothing after.
-	e2 := newExec(t, srv.URL, scenario.Step{Path: "/json", ThinkTime: dur(5 * time.Second)}, scenario.Step{Path: "/json"})
+	e2 := newExec(t, srv.URL, scenario.Step{Path: "/json", ThinkTime: scenario.Think{Duration: 5 * time.Second}}, scenario.Step{Path: "/json"})
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	time.AfterFunc(50*time.Millisecond, cancel2)
 	var c2 collector
@@ -392,7 +392,7 @@ func TestContextCancelNoFailureResult(t *testing.T) {
 
 func TestThinkTime(t *testing.T) {
 	srv := testServer(t)
-	e := newExec(t, srv.URL, scenario.Step{Path: "/json", ThinkTime: dur(60 * time.Millisecond)}, scenario.Step{Path: "/json"})
+	e := newExec(t, srv.URL, scenario.Step{Path: "/json", ThinkTime: scenario.Think{Duration: 60 * time.Millisecond}}, scenario.Step{Path: "/json"})
 	start := time.Now()
 	if res := run(e, nil); len(res) != 2 {
 		t.Fatalf("results = %+v", res)
@@ -640,5 +640,25 @@ func TestCheckURLBlocksBeforeSending(t *testing.T) {
 	res := run(e, nil)
 	if hits != 0 || res[0].Err == nil || res[0].Err.Error() != "build request: blocked "+srv.URL+"/x" {
 		t.Fatalf("hits=%d res=%+v", hits, res)
+	}
+}
+
+// A ranged think time pauses a random time inside the range, different on
+// each run of the step.
+func TestThinkTimeRange(t *testing.T) {
+	srv := testServer(t)
+	e := newExec(t, srv.URL, scenario.Step{Path: "/json", ThinkTime: scenario.Think{Duration: 20 * time.Millisecond, Max: 120 * time.Millisecond}}, scenario.Step{Path: "/json"})
+	seen := map[time.Duration]bool{}
+	for i := 0; i < 12; i++ {
+		start := time.Now()
+		run(e, nil)
+		took := time.Since(start)
+		if took < 20*time.Millisecond || took > 400*time.Millisecond {
+			t.Fatalf("iteration took %s, want 20 ms to 120 ms of think time plus two fast requests", took)
+		}
+		seen[took.Round(10*time.Millisecond)] = true
+	}
+	if len(seen) < 3 {
+		t.Fatalf("12 runs of a 20-120 ms range gave only %d different durations: the pause is not random", len(seen))
 	}
 }

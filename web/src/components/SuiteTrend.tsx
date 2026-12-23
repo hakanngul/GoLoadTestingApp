@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipProps } from 'recharts';
 import { useNavigate } from 'react-router-dom';
 import type { SuiteRun } from '../api/types';
@@ -27,6 +28,7 @@ function TrendTooltip({
   fmt,
   showStatus,
 }: TooltipProps<number, string> & { series: Series[]; fmt: (v: number) => string; showStatus?: boolean }) {
+  const { t } = useTranslation(['suites', 'common']);
   if (!active || !payload || payload.length === 0) return null;
   const row = payload[0]?.payload as Row | undefined;
   if (!row) return null;
@@ -36,7 +38,7 @@ function TrendTooltip({
       <div className="tt-head">
         {fmtShortDate(p.started_at, true)}
         {p.label ? ` · ${p.label}` : ''}
-        {showStatus ? ` · ${p.status}` : ''}
+        {showStatus ? ` · ${t(`common:status.${p.status}`)}` : ''}
       </div>
       {series.map((s) => {
         const v = row[s.key];
@@ -136,11 +138,12 @@ function TrendLines({
 
 /** Pass rate and per-test p95 across a suite's finished runs (runs newest first). */
 export function SuiteTrend({ runs }: { runs: readonly SuiteRun[] }): ReactNode {
+  const { t } = useTranslation(['suites', 'common']);
   const nav = useNavigate();
   const pal = usePalette();
   const trend = useMemo(() => {
-    const t = suiteTrend(runs);
-    return { ...t, points: t.points.slice(-TREND_RUNS) };
+    const tr = suiteTrend(runs);
+    return { ...tr, points: tr.points.slice(-TREND_RUNS) };
   }, [runs]);
   const { points, cases } = trend;
 
@@ -153,10 +156,10 @@ export function SuiteTrend({ runs }: { runs: readonly SuiteRun[] }): ReactNode {
   if (points.length < 2) return null;
 
   const colors = runColors(pal);
-  const passSeries: Series[] = [{ key: 'pass', label: 'Pass rate', color: pal['--accent'] }];
+  const passSeries: Series[] = [{ key: 'pass', label: t('suites.trend.passRate'), color: pal['--series-1'] }];
   const p95Series: Series[] = shown.list.map((c, i) => ({
     key: `p95:${c.key}`,
-    label: c.name || 'deleted test',
+    label: c.name || t('suites.deletedTest'),
     color: colors[i % colors.length],
     dashed: i >= colors.length,
   }));
@@ -170,18 +173,18 @@ export function SuiteTrend({ runs }: { runs: readonly SuiteRun[] }): ReactNode {
   return (
     <div className="stack" style={{ marginTop: 16, gap: 12 }}>
       <div className="card-head" style={{ padding: 0, border: 'none' }}>
-        <h2>Trend</h2>
+        <h2>{t('suites.trend.title')}</h2>
         <span className="muted" style={{ fontSize: 12 }}>
-          last {points.length} finished runs · click a point to open the run
+          {t('suites.trend.sub', { n: points.length })}
         </span>
       </div>
       <div className="grid-2" style={{ gap: 12 }}>
-        <ChartCard title="Pass rate" series={passSeries}>
+        <ChartCard title={t('suites.trend.passRate')} series={passSeries}>
           <TrendLines
             rows={rows}
             series={passSeries}
             fmt={(v) => fmtPct(v)}
-            yFmt={(v) => `${Math.round(v * 100)}%`}
+            yFmt={(v) => t('suites.trend.pct', { n: Math.round(v * 100) })}
             domain={[0, 1]}
             height={200}
             dotColor={(p) => statusColor(p.status, pal)}
@@ -189,17 +192,17 @@ export function SuiteTrend({ runs }: { runs: readonly SuiteRun[] }): ReactNode {
             showStatus
           />
         </ChartCard>
-        <ChartCard title="p95 latency per test (ms)" series={p95Series}>
+        <ChartCard title={t('suites.trend.p95Title')} series={p95Series}>
           {p95Series.length === 0 ? (
             <div style={{ height: 200 }}>
-              <div className="chart-empty">No finished test summaries</div>
+              <div className="chart-empty">{t('suites.trend.empty')}</div>
             </div>
           ) : (
             <TrendLines rows={rows} series={p95Series} fmt={fmtMs} yFmt={yMs} height={200} onPoint={open} />
           )}
           {shown.hidden > 0 && (
             <p className="hint" style={{ margin: '6px 0 0' }}>
-              Showing the first {MAX_LINES} test cases; {shown.hidden} more not charted.
+              {t('suites.trend.hidden', { max: MAX_LINES, hidden: shown.hidden })}
             </p>
           )}
         </ChartCard>

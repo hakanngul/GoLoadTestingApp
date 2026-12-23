@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, saveBlob } from '../api/client';
 import { isFinished, type CompareResult, type MetricPoint, type Run, type RunReport, type Summary } from '../api/types';
 import { ChartCard, runColors, TimeSeriesChart, usePalette, yMs, yPct, type Series } from '../components/charts';
 import { DeltaText, OverallBadge, RunLabel, WindowControl } from '../components/report';
-import { ErrorAlert, Icon, Loading, StatusBadge } from '../components/ui';
+import { EmptyState, ErrorAlert, Icon, Loading, StatusBadge } from '../components/ui';
 import { fmtDateTime, fmtInt, fmtMs, fmtPct, fmtRps, shortId } from '../lib/format';
 import { useAsync, useDebounced } from '../lib/hooks';
 import { trimPartialTail } from '../lib/metrics';
@@ -23,6 +24,7 @@ import {
   verdictTone,
   windowLabel,
   windowParams,
+  isDefaultWindow,
   type WindowSel,
 } from '../lib/report';
 
@@ -43,6 +45,7 @@ function overlay(series: MetricPoint[][], key: keyof MetricPoint): Row[] {
 }
 
 export function ComparePage() {
+  const { t } = useTranslation(['runs', 'common']);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   // Keep run-id lists readable (commas unescaped) in the address bar.
@@ -84,12 +87,12 @@ export function ComparePage() {
   const setWindow = (w: WindowSel) =>
     update((p) => {
       for (const k of ['window', 'from', 'to']) p.delete(k);
-      if (w.kind !== 'steady') windowParams(w).forEach((v, k) => p.set(k, v));
+      if (!isDefaultWindow(w)) windowParams(w).forEach((v, k) => p.set(k, v));
     });
 
   useEffect(() => {
-    const t = parseTolerance(tolDebounced);
-    if (t === null || tolDebounced === tolPct) return;
+    const tol = parseTolerance(tolDebounced);
+    if (tol === null || tolDebounced === tolPct) return;
     update((p) => (tolDebounced.trim() === '10' ? p.delete('tol') : p.set('tol', tolDebounced.trim().replace(/%$/, ''))));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tolDebounced]);
@@ -123,7 +126,7 @@ export function ComparePage() {
 
   const runSeries: Series[] = ids.map((id, i) => {
     const r = reports[i]?.run ?? known.get(id);
-    return { key: `r${i}`, label: r ? `${runName(r)}${i === 0 ? ' (ref)' : ''}` : shortId(id), color: colors[i] };
+    return { key: `r${i}`, label: r ? `${runName(r)}${i === 0 ? ` ${t('compare.refSuffix')}` : ''}` : shortId(id), color: colors[i] };
   });
   const pts = metrics.data && metrics.data.length === ids.length ? metrics.data : [];
   const p95Rows = useMemo(() => overlay(pts, 'p95_ms'), [pts]);
@@ -134,28 +137,27 @@ export function ComparePage() {
     <>
       <div className="page-head">
         <div>
-          <h1>Compare runs</h1>
+          <h1>{t('compare.title')}</h1>
           <div className="page-sub">
-            First run is the reference · deltas are relative to it · <span className="good">green</span> better,{' '}
-            <span className="bad">red</span> worse beyond the tolerance
+            <Trans t={t} i18nKey="compare.subtitle" components={{ good: <span className="good" />, bad: <span className="bad" /> }} />
           </div>
         </div>
         <span className="spacer" />
         <button className="btn" onClick={exportCsv} disabled={!res}>
-          <Icon name="download" size={14} /> Export CSV
+          <Icon name="download" size={14} /> {t('compare.exportCsv')}
         </button>
       </div>
 
       <div className="card compare-setup" style={{ marginBottom: 12 }}>
         <div className="card-head">
-          <h2>Runs</h2>
+          <h2>{t('compare.runs')}</h2>
           <span className="muted num" style={{ fontSize: 12 }}>
-            {ids.length}/{MAX_COMPARE} · drag to reorder
+            {t('compare.runsCount', { n: ids.length, max: MAX_COMPARE })}
           </span>
           <span className="spacer" />
           <WindowControl value={win} onChange={setWindow} allowCustom={false} />
-          <label className="tol-field" title="Changes smaller than this are shown as “same” (error rate: a tenth of it, in points)">
-            <span className="wc-label">Tolerance</span>
+          <label className="tol-field" title={t('compare.toleranceTitle')}>
+            <span className="wc-label">{t('compare.tolerance')}</span>
             <span className="input-addon">
               <input
                 className={`input num ${parseTolerance(tolInput) === null ? 'invalid' : ''}`}
@@ -180,15 +182,13 @@ export function ComparePage() {
         </div>
       </div>
 
-      {result.error ? <ErrorAlert error={result.error} title="Compare failed" /> : null}
+      {result.error ? <ErrorAlert error={result.error} title={t('compare.failed')} /> : null}
 
       {ids.length < 2 ? (
         <div className="card">
-          <div className="empty">
-            <strong>Select at least two runs</strong>
-            The first run is the reference; up to {MAX_COMPARE - 1} more are compared against it. Tip: open a{' '}
-            <Link to="/reports">test report</Link> and tick runs to compare.
-          </div>
+          <EmptyState title={t('compare.selectTitle')}>
+            <Trans t={t} i18nKey="compare.select" values={{ n: MAX_COMPARE - 1 }} components={{ a: <Link to="/reports" /> }} />
+          </EmptyState>
         </div>
       ) : !res ? (
         result.loading ? <Loading /> : null
@@ -197,19 +197,25 @@ export function ComparePage() {
           <SummaryMatrix res={res} colors={colors} />
 
           <div className="grid-2" style={{ gap: 12 }}>
-            <ChartCard title="Latency p95 (ms)" series={runSeries}>
-              <TimeSeriesChart data={p95Rows} series={runSeries} fmt={fmtMs} yFmt={yMs} emptyText="No metrics" />
+            <ChartCard title={t('compare.latencyChart')} series={runSeries}>
+              <TimeSeriesChart data={p95Rows} series={runSeries} fmt={fmtMs} yFmt={yMs} emptyText={t('compare.noMetrics')} />
             </ChartCard>
-            <ChartCard title="Throughput (req/s)" series={runSeries}>
-              <TimeSeriesChart data={rpsRows} series={runSeries} fmt={fmtRps} emptyText="No metrics" />
+            <ChartCard title={t('compare.throughputChart')} series={runSeries}>
+              <TimeSeriesChart data={rpsRows} series={runSeries} fmt={fmtRps} emptyText={t('compare.noMetrics')} />
             </ChartCard>
           </div>
-          <ChartCard title="Error rate" series={runSeries}>
-            <TimeSeriesChart data={errRows} series={runSeries} fmt={(v) => fmtPct(v)} yFmt={yPct} height={180} emptyText="No metrics" />
+          <ChartCard title={t('compare.errorChart')} series={runSeries}>
+            <TimeSeriesChart
+              data={errRows}
+              series={runSeries}
+              fmt={(v) => fmtPct(v)}
+              yFmt={yPct}
+              height={180}
+              emptyText={t('compare.noMetrics')}
+            />
           </ChartCard>
           <div className="muted" style={{ fontSize: 11.5, marginTop: -4 }}>
-            Charts are aligned on seconds since each run's start and show the whole runs; the tables use the {windowLabel(win).toLowerCase()}{' '}
-            window.
+            {t('compare.chartsNote', { window: windowLabel(win).toLowerCase() })}
           </div>
 
           <StepCompare res={res} colors={colors} />
@@ -236,6 +242,7 @@ function RunSlots({
   candidates: Run[];
   loadingCandidates: boolean;
 }) {
+  const { t } = useTranslation(['runs', 'common']);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
@@ -275,7 +282,7 @@ function RunSlots({
             <div className="slot-body">
               <div className="slot-title">
                 {r?.label ? <RunLabel label={r.label} /> : <span className="slot-name">{r ? fmtShortDate(r.started_at, true) : shortId(id)}</span>}
-                {r && <span className={`status-dot ${r.status}`} title={r.status} />}
+                {r && <span className={`status-dot ${r.status}`} title={t(`common:status.${r.status}`)} />}
               </div>
               <div className="slot-sub">
                 {r ? (
@@ -290,13 +297,18 @@ function RunSlots({
             </div>
             <div className="slot-actions">
               {i === 0 ? (
-                <span className="ref-badge">Reference</span>
+                <span className="ref-badge">{t('compare.reference')}</span>
               ) : (
-                <button className="btn sm ghost" onClick={() => onChange(moveItem(ids, i, 0))} title="Compare the other runs against this one">
-                  Make reference
+                <button className="btn sm ghost" onClick={() => onChange(moveItem(ids, i, 0))} title={t('compare.makeReferenceTitle')}>
+                  {t('compare.makeReference')}
                 </button>
               )}
-              <button className="btn ghost icon sm" aria-label="Remove run" title="Remove" onClick={() => onChange(ids.filter((x) => x !== id))}>
+              <button
+                className="btn ghost icon sm"
+                aria-label={t('compare.removeRun')}
+                title={t('common:actions.remove')}
+                onClick={() => onChange(ids.filter((x) => x !== id))}
+              >
                 <Icon name="x" size={12} />
               </button>
             </div>
@@ -306,7 +318,7 @@ function RunSlots({
       {ids.length < MAX_COMPARE && (
         <div className="picker-anchor">
           <button className="run-slot add" onClick={() => setPicking((p) => !p)}>
-            <Icon name="plus" size={14} /> Add run
+            <Icon name="plus" size={14} /> {t('compare.addRun')}
           </button>
           {picking && (
             <RunPicker
@@ -336,6 +348,7 @@ function RunPicker({
   onPick: (id: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(['runs', 'common']);
   const [q, setQ] = useState('');
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -362,17 +375,17 @@ function RunPicker({
   const groups = new Map<string, Run[]>();
   for (const r of filtered) groups.set(r.test_name, [...(groups.get(r.test_name) ?? []), r]);
   return (
-    <div className="run-picker" ref={ref} role="dialog" aria-label="Add a run">
+    <div className="run-picker" ref={ref} role="dialog" aria-label={t('compare.addRunAria')}>
       <div className="rp-search">
         <Icon name="search" size={14} />
-        <input autoFocus placeholder="Search test, label, status or id…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input autoFocus placeholder={t('compare.searchPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <div className="rp-list">
         {loading ? (
           <Loading />
         ) : groups.size === 0 ? (
           <div className="empty" style={{ padding: 20 }}>
-            No matching finished runs.
+            {t('compare.noMatching')}
           </div>
         ) : (
           [...groups.entries()]
@@ -382,7 +395,9 @@ function RunPicker({
                 <div className="rp-group">{test}</div>
                 {list.map((r) => (
                   <button key={r.id} className="rp-item" onClick={() => onPick(r.id)}>
-                    <span className="rp-label">{r.label ? <RunLabel label={r.label} /> : <span className="muted">no label</span>}</span>
+                    <span className="rp-label">
+                      {r.label ? <RunLabel label={r.label} /> : <span className="muted">{t('compare.noLabel')}</span>}
+                    </span>
                     <span className="text-2 num">{fmtDateTime(r.started_at)}</span>
                     <StatusBadge status={r.status} />
                     <span className="num muted rp-p95">{r.summary ? `p95 ${fmtMs(r.summary.p95_ms)}` : ''}</span>
@@ -410,6 +425,7 @@ const MATRIX: { key: string; extra?: (s: Summary) => string }[] = [
 ];
 
 function RunHead({ r, i, color }: { r: RunReport; i: number; color: string }) {
+  const { t } = useTranslation(['runs', 'common']);
   return (
     <div className="mx-head">
       <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
@@ -419,27 +435,28 @@ function RunHead({ r, i, color }: { r: RunReport; i: number; color: string }) {
         </Link>
       </div>
       <div className="mx-sub">
-        {i === 0 ? <span className="ref-badge sm">Reference</span> : null} {r.run.test_name}
+        {i === 0 ? <span className="ref-badge sm">{t('compare.reference')}</span> : null} {r.run.test_name}
       </div>
     </div>
   );
 }
 
 function SummaryMatrix({ res, colors }: { res: CompareResult; colors: string[] }) {
+  const { t } = useTranslation(['runs', 'common']);
   const runs = res.runs;
   return (
     <div className="card">
       <div className="card-head">
-        <h2>Summary</h2>
+        <h2>{t('compare.summary')}</h2>
         <span className="muted" style={{ fontSize: 12 }}>
-          {windowLabel(runs[0].window)} window
+          {t('compare.windowSuffix', { window: windowLabel(runs[0].window) })}
         </span>
       </div>
       <div className="table-wrap">
         <table className="t matrix">
           <thead>
             <tr>
-              <th style={{ width: 140 }}>Metric</th>
+              <th style={{ width: 140 }}>{t('compare.metric')}</th>
               {runs.map((r, i) => (
                 <th key={r.run.id} className="num">
                   <RunHead r={r} i={i} color={colors[i]} />
@@ -449,15 +466,15 @@ function SummaryMatrix({ res, colors }: { res: CompareResult; colors: string[] }
           </thead>
           <tbody>
             <tr className="mx-verdict">
-              <td className="text-2">Verdict</td>
+              <td className="text-2">{t('compare.verdict')}</td>
               {runs.map((r, i) => (
                 <td key={r.run.id} className="num">
-                  {i === 0 ? <span className="muted">reference</span> : <OverallBadge c={res.comparisons[i - 1]} />}
+                  {i === 0 ? <span className="muted">{t('compare.referenceLower')}</span> : <OverallBadge c={res.comparisons[i - 1]} />}
                 </td>
               ))}
             </tr>
             <tr>
-              <td className="text-2">Status · window</td>
+              <td className="text-2">{t('compare.statusWindow')}</td>
               {runs.map((r) => (
                 <td key={r.run.id} className="num">
                   <span className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
@@ -470,7 +487,7 @@ function SummaryMatrix({ res, colors }: { res: CompareResult; colors: string[] }
               ))}
             </tr>
             <tr>
-              <td className="text-2">Requests</td>
+              <td className="text-2">{t('compare.requests')}</td>
               {runs.map((r) => (
                 <td key={r.run.id} className="num">
                   {fmtInt(r.summary.requests)}
@@ -506,6 +523,7 @@ function SummaryMatrix({ res, colors }: { res: CompareResult; colors: string[] }
 // ---------- per step ----------
 
 function StepCompare({ res, colors }: { res: CompareResult; colors: string[] }) {
+  const { t } = useTranslation(['runs', 'common']);
   const steps = useMemo(() => {
     const names: string[] = [];
     for (const r of res.runs) for (const n of Object.keys(r.summary.by_step ?? {})) if (!names.includes(n)) names.push(n);
@@ -516,10 +534,10 @@ function StepCompare({ res, colors }: { res: CompareResult; colors: string[] }) 
   return (
     <div className="card">
       <div className="card-head">
-        <h2>Per step</h2>
+        <h2>{t('compare.perStep')}</h2>
         <span className="spacer" />
         {steps.length > 1 && (
-          <div className="segmented" role="group" aria-label="Step">
+          <div className="segmented" role="group" aria-label={t('compare.stepAria')}>
             {steps.slice(0, 8).map((n) => (
               <button key={n} className={n === cur ? 'on' : ''} onClick={() => setStep(n)}>
                 {n}
@@ -536,7 +554,7 @@ function StepCompare({ res, colors }: { res: CompareResult; colors: string[] }) 
         )}
       </div>
       {!cur ? (
-        <div className="empty">No per-step data.</div>
+        <div className="empty">{t('compare.noStepData')}</div>
       ) : (
         <div className="table-wrap">
           <table className="t matrix compact">
@@ -552,7 +570,7 @@ function StepCompare({ res, colors }: { res: CompareResult; colors: string[] }) 
             </thead>
             <tbody>
               <tr>
-                <td className="text-2">Requests</td>
+                <td className="text-2">{t('compare.requests')}</td>
                 {res.runs.map((r) => (
                   <td key={r.run.id} className="num">
                     {fmtInt(r.summary.by_step?.[cur]?.requests)}
@@ -570,7 +588,7 @@ function StepCompare({ res, colors }: { res: CompareResult; colors: string[] }) 
                         <span className="mx-v">{st ? fmtMetric(m, st[m]) : '—'}</span>
                         {i > 0 && (
                           <span className="mx-d">
-                            {st ? <DeltaText d={d} /> : <span className="delta same">not in run</span>}
+                            {st ? <DeltaText d={d} /> : <span className="delta same">{t('compare.notInRun')}</span>}
                           </span>
                         )}
                       </td>

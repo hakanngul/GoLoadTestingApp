@@ -1,21 +1,22 @@
 import { useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { APIError, api } from '../api/client';
 import type { APIToken } from '../api/types';
+import { McpSetupCard } from '../components/McpSetupCard';
 import { TokenDialog } from '../components/TokenDialog';
-import { ConfirmDialog, ErrorAlert, Icon, Loading } from '../components/ui';
+import { ConfirmDialog, EmptyState, ErrorAlert, Icon, Loading, NotAllowed, PageHeader } from '../components/ui';
 import { fmtDateTime, timeAgo } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { useMe } from '../lib/me';
 import { SCOPE_INFO, expiryLabel, fmtPrefix, isExpired, lastUsedLabel, scopeAllows } from '../lib/tokens';
 
 function AuthDisabledCard() {
+  const { t } = useTranslation('settings');
   return (
     <div className="card">
-      <div className="empty">
-        <strong>API tokens are off</strong>
-        Start the server with <code>-token</code> to enable API tokens. Without it the API is open to anyone who can reach it, so there is
-        nobody to issue tokens to.
-      </div>
+      <EmptyState title={t('tokens.offTitle')}>
+        <Trans t={t} i18nKey="tokens.off" components={{ code: <code /> }} />
+      </EmptyState>
     </div>
   );
 }
@@ -29,38 +30,34 @@ function ScopeBadge({ scope }: { scope: APIToken['scope'] }) {
   );
 }
 
-export function TokensPage() {
+/** `embedded` renders it as a section of Settings or Account: no page title. */
+export function TokensPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const { t } = useTranslation('settings');
   const { me, loading: meLoading } = useMe();
   if (meLoading) return <Loading />;
   if (me && me.kind === 'none') {
     return (
       <>
-        <div className="page-head">
-          <h1>API tokens</h1>
-        </div>
+        {embedded ? null : <PageHeader title={t('tokens.title')} />}
         <AuthDisabledCard />
       </>
     );
   }
-  if (me && !scopeAllows(me.scope, 'admin')) {
+  if (me && !scopeAllows(me.scope, 'admin') && me.kind !== 'user') {
     return (
-      <>
-        <div className="page-head">
-          <h1>API tokens</h1>
-        </div>
-        <div className="card">
-          <div className="empty">
-            <strong>Not allowed</strong>
-            Managing API tokens needs admin access. You are signed in with <b>{me.scope}</b> access.
-          </div>
-        </div>
-      </>
+      <NotAllowed title={t('tokens.title')} embedded={embedded}>
+        <Trans t={t} i18nKey="tokens.needsAdmin" values={{ scope: me.scope }} components={{ b: <b /> }} />
+      </NotAllowed>
     );
   }
-  return <TokensList />;
+  return <TokensList embedded={embedded} />;
 }
 
-function TokensList() {
+function TokensList({ embedded }: { embedded: boolean }) {
+  const { t } = useTranslation('settings');
+  const { me } = useMe();
+  // Members see only their own tokens; everyone else sees all with owners.
+  const ownOnly = me?.kind === 'user' && me.user?.role === 'member';
   const tokens = useAsync(() => api.listTokens(), []);
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<APIToken | null>(null);
@@ -89,13 +86,16 @@ function TokensList() {
     <>
       <div className="page-head">
         <div>
-          <h1>API tokens</h1>
-          <div className="page-sub">Scoped credentials for AI agents, CI pipelines and read-only dashboards</div>
+          {embedded ? null : <h1>{t('tokens.title')}</h1>}
+          <div className="page-sub">
+            {t('tokens.sub')}
+            {ownOnly ? ` · ${t('tokens.ownOnly')}` : ''}
+          </div>
         </div>
         <span className="spacer" />
         {!authOff && (
           <button className="btn primary" onClick={() => setCreating(true)}>
-            <Icon name="plus" size={14} /> New token
+            <Icon name="plus" size={14} /> {t('tokens.newToken')}
           </button>
         )}
       </div>
@@ -104,63 +104,64 @@ function TokensList() {
         <AuthDisabledCard />
       ) : (
         <>
-          {tokens.error && !tokens.data ? <ErrorAlert error={tokens.error} title="Failed to load API tokens" /> : null}
+          {tokens.error && !tokens.data ? <ErrorAlert error={tokens.error} title={t('tokens.loadFailed')} /> : null}
           <div className="card">
             {tokens.loading && !tokens.data ? (
               <Loading />
             ) : list.length === 0 ? (
-              <div className="empty">
-                <strong>No API tokens yet</strong>
-                Create one for an AI agent or a CI pipeline so it does not need the master token.{' '}
+              <EmptyState title={t('tokens.emptyTitle')}>
+                {t('tokens.empty')}{' '}
                 <button className="linklike" onClick={() => setCreating(true)}>
-                  New token
+                  {t('tokens.newToken')}
                 </button>
-              </div>
+              </EmptyState>
             ) : (
               <div className="table-wrap">
                 <table className="t">
                   <thead>
                     <tr>
-                      <th>Name</th>
-                      <th>Scope</th>
-                      <th>Token</th>
-                      <th>Created</th>
-                      <th>Last used</th>
-                      <th>Expires</th>
+                      <th>{t('tokens.colName')}</th>
+                      <th>{t('tokens.colScope')}</th>
+                      {!ownOnly && <th>{t('tokens.colOwner')}</th>}
+                      <th>{t('tokens.colToken')}</th>
+                      <th>{t('tokens.colCreated')}</th>
+                      <th>{t('tokens.colLastUsed')}</th>
+                      <th>{t('tokens.colExpires')}</th>
                       <th />
                     </tr>
                   </thead>
                   <tbody>
-                    {list.map((t) => {
-                      const expired = isExpired(t.expires_at);
+                    {list.map((tk) => {
+                      const expired = isExpired(tk.expires_at);
                       return (
-                        <tr key={t.id}>
-                          <td className="name-cell">{t.name}</td>
+                        <tr key={tk.id}>
+                          <td className="name-cell">{tk.name}</td>
                           <td>
-                            <ScopeBadge scope={t.scope} />
+                            <ScopeBadge scope={tk.scope} />
                           </td>
+                          {!ownOnly && <td className="text-2">{tk.owner_email ?? t('tokens.masterToken')}</td>}
                           <td>
-                            <code>{fmtPrefix(t.prefix)}</code>
+                            <code>{fmtPrefix(tk.prefix)}</code>
                           </td>
-                          <td className="text-2" title={fmtDateTime(t.created_at)}>
-                            {timeAgo(t.created_at)}
+                          <td className="text-2" title={fmtDateTime(tk.created_at)}>
+                            {timeAgo(tk.created_at)}
                           </td>
-                          <td className="text-2" title={t.last_used_at ? fmtDateTime(t.last_used_at) : undefined}>
-                            {lastUsedLabel(t.last_used_at, (iso) => timeAgo(iso))}
+                          <td className="text-2" title={tk.last_used_at ? fmtDateTime(tk.last_used_at) : undefined}>
+                            {lastUsedLabel(tk.last_used_at, (iso) => timeAgo(iso))}
                           </td>
-                          <td className={expired ? 'bad' : 'text-2'} title={t.expires_at ? fmtDateTime(t.expires_at) : undefined}>
-                            {expiryLabel(t.expires_at)}
+                          <td className={expired ? 'bad' : 'text-2'} title={tk.expires_at ? fmtDateTime(tk.expires_at) : undefined}>
+                            {expiryLabel(tk.expires_at)}
                           </td>
                           <td className="actions">
                             <button
                               className="btn sm ghost danger"
                               onClick={() => {
                                 setErr(null);
-                                setRevoking(t);
+                                setRevoking(tk);
                               }}
-                              aria-label={`Revoke ${t.name}`}
+                              aria-label={t('tokens.revokeAria', { name: tk.name })}
                             >
-                              <Icon name="trash" size={14} /> Revoke
+                              <Icon name="trash" size={14} /> {t('tokens.revoke')}
                             </button>
                           </td>
                         </tr>
@@ -172,8 +173,9 @@ function TokensList() {
             )}
           </div>
           <p className="hint" style={{ marginTop: 10 }}>
-            Secrets are shown once, when the token is created. Only a short prefix is kept here so you can recognise a token.
+            {t('tokens.footnote')}
           </p>
+          <McpSetupCard />
         </>
       )}
 
@@ -187,12 +189,8 @@ function TokensList() {
       )}
       {revoking && (
         <ConfirmDialog
-          title="Revoke API token?"
-          message={
-            <>
-              <strong>{revoking.name}</strong> stops working immediately. Anything still using it will get 401 errors.
-            </>
-          }
+          title={t('tokens.revokeTitle')}
+          message={<Trans t={t} i18nKey="tokens.revokeMessage" values={{ name: revoking.name }} components={{ strong: <strong /> }} />}
           busy={busy}
           error={err}
           onConfirm={revoke}

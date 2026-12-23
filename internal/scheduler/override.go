@@ -11,6 +11,7 @@ import (
 
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
+	"github.com/hakanngul/GoLoadTestingApp/internal/stress"
 )
 
 // instantRamp is the first stage of a profile with ramp_up 0: the engine
@@ -22,8 +23,23 @@ func msDuration(ms float64) time.Duration {
 	return time.Duration(math.Round(ms)) * time.Millisecond
 }
 
-// validateLoad checks a load override on its own (without a scenario).
-func validateLoad(l *model.LoadOverride) []string {
+// Stress window limits (LoadOverride.WindowMs). The lower bound also leaves
+// room for the warm-up and the sustain period, see validateStress.
+const (
+	MaxStressWindow = 2 * time.Hour
+	// stressMargin is the time a stress window must have beyond warm-up and
+	// sustain, so that there is a ramp to find a break in.
+	stressMargin = 5 * time.Second
+	// MaxStressCeiling bounds the ceiling (VUs or it/s) of a stress run.
+	MaxStressCeiling = 100000
+)
+
+// validateLoad checks a load override of a schedule or suite item on its
+// own (without a scenario). Stress overrides are for single runs only.
+func validateLoad(l *model.LoadOverride) []string { return validateLoadMode(l, false) }
+
+// validateLoadMode is validateLoad; allowStress also accepts mode stress.
+func validateLoadMode(l *model.LoadOverride, allowStress bool) []string {
 	if l == nil {
 		return nil
 	}
@@ -31,6 +47,10 @@ func validateLoad(l *model.LoadOverride) []string {
 	add := func(f string, a ...any) { details = append(details, fmt.Sprintf(f, a...)) }
 	switch l.Mode {
 	case model.LoadScale, model.LoadProfile:
+	case model.LoadStress:
+		if !allowStress {
+			add("load.mode: %q is only available when starting a single run, not in schedules or suites", model.LoadStress)
+		}
 	default:
 		add("load.mode: must be %q or %q, got %q", model.LoadScale, model.LoadProfile, l.Mode)
 	}
@@ -60,6 +80,42 @@ func validateLoad(l *model.LoadOverride) []string {
 	} else if l.Mode == model.LoadScale && (l.RampUpMs != 0 || l.HoldMs != 0 || l.RampDownMs != 0) {
 		add("load: ramp_up_ms, hold_ms and ramp_down_ms only apply to mode profile")
 	}
+	if l.Mode == model.LoadStress {
+		details = append(details, validateStress(l)...)
+	} else if l.From != 0 || l.WindowMs != 0 || l.Stress != nil {
+		add("load: from, window_ms and stress only apply to mode stress")
+	}
+	return details
+}
+
+// validateStress checks the stress-only fields of l.
+func validateStress(l *model.LoadOverride) []string {
+	var details []string
+	add := func(f string, a ...any) { details = append(details, fmt.Sprintf(f, a...)) }
+	if l.RampUpMs != 0 || l.HoldMs != 0 || l.RampDownMs != 0 {
+		add("load: ramp_up_ms, hold_ms and ramp_down_ms do not apply to mode stress (use window_ms)")
+	}
+	ceiling := max(l.Users, l.Rate)
+	if ceiling > MaxStressCeiling {
+		add("load: the ceiling must be at most %d", MaxStressCeiling)
+	}
+	if l.From < 0 {
+		add("load.from: must not be negative")
+	}
+	if ceiling > 0 && l.From >= ceiling {
+		add("load.from: must be below the ceiling (%d)", ceiling)
+	}
+	details = append(details, stress.Validate(l.Stress)...)
+	cfg := stress.NewConfig(l.Stress, "", 0)
+	need := time.Duration(cfg.Warmup+cfg.Sustain)*time.Second + stressMargin
+	window := msDuration(l.WindowMs)
+	switch {
+	case window > MaxStressWindow:
+		add("load.window_ms: must be at most 2 h")
+	case window < need:
+		add("load.window_ms: must be at least %s (warm-up %ds + sustain %ds + %s to ramp in)",
+			need, cfg.Warmup, cfg.Sustain, stressMargin)
+	}
 	return details
 }
 
@@ -67,7 +123,16 @@ func validateLoad(l *model.LoadOverride) []string {
 // not empty, against that scenario (e.g. users on an open-model test).
 // It returns "path: message" details (paths start with "load"); nil = ok.
 func CheckLoad(l *model.LoadOverride, testYAML string) []string {
-	details := validateLoad(l)
+	return checkLoad(l, testYAML, false)
+}
+
+// CheckRunLoad is CheckLoad for a single run, which also accepts mode stress.
+func CheckRunLoad(l *model.LoadOverride, testYAML string) []string {
+	return checkLoad(l, testYAML, true)
+}
+
+func checkLoad(l *model.LoadOverride, testYAML string, allowStress bool) []string {
+	details := validateLoadMode(l, allowStress)
 	if len(details) > 0 || l == nil || testYAML == "" {
 		return details
 	}
@@ -93,6 +158,9 @@ func DescribeLoad(l *model.LoadOverride) string {
 	}
 	if l.Mode == model.LoadScale {
 		return "peak " + peak + " (scaled)"
+	}
+	if l.Mode == model.LoadStress {
+		return fmt.Sprintf("stress: %d to %s over %s", max(l.From, 1), peak, msDuration(l.WindowMs))
 	}
 	ramp := msDuration(l.RampUpMs)
 	if ramp <= 0 {
@@ -121,7 +189,7 @@ func ApplyLoad(src string, l *model.LoadOverride) (string, error) {
 	if l == nil {
 		return src, nil
 	}
-	if d := validateLoad(l); len(d) > 0 {
+	if d := validateLoadMode(l, true); len(d) > 0 {
 		return "", &ValidationError{Details: d}
 	}
 	sc, err := scenario.Parse([]byte(src))
@@ -156,6 +224,17 @@ func ApplyLoad(src string, l *model.LoadOverride) (string, error) {
 			}
 			stages = append(stages, scenario.Stage{Duration: st.Duration, Target: t})
 		}
+	case model.LoadStress:
+		ceiling := l.Rate
+		mdl = scenario.ModelOpen
+		if l.Users > 0 {
+			ceiling, mdl = l.Users, scenario.ModelClosed
+		}
+		// One second at the starting level, then a linear rise to the
+		// ceiling over the window.
+		stages = append(stages,
+			scenario.Stage{Duration: scenario.Duration{Duration: instantRamp}, Target: max(l.From, 1)},
+			scenario.Stage{Duration: scenario.Duration{Duration: msDuration(l.WindowMs)}, Target: ceiling})
 	default: // profile
 		target := l.Rate
 		mdl = scenario.ModelOpen

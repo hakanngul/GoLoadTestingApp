@@ -27,6 +27,9 @@ func TestSQLiteQueryLiteralsMatchFragments(t *testing.T) {
 		{"ListTestSchedules", sqliteListTestSchedulesSQL, sqliteScheduleCols},
 		{"GetNotification", sqliteGetNotificationSQL, sqliteNotificationCols},
 		{"ListNotifications", sqliteListNotificationsSQL, sqliteNotificationCols},
+		{"GetAuthProfile", sqliteGetAuthProfileSQL, sqliteAuthProfileCols},
+		{"GetAuthProfileByName", sqliteGetAuthProfileByNameSQL, sqliteAuthProfileCols},
+		{"ListAuthProfiles", sqliteListAuthProfilesSQL, sqliteAuthProfileCols},
 		{"GetSuite", sqliteGetSuiteSQL, sqliteSuiteCols},
 		{"ListSuites", sqliteListSuitesSQL, sqliteSuiteCols},
 		{"GetSuiteRun", sqliteGetSuiteRunSQL, sqliteSuiteRunCols},
@@ -34,6 +37,9 @@ func TestSQLiteQueryLiteralsMatchFragments(t *testing.T) {
 		{"ListTokens", sqliteListTokensSQL, sqliteTokenCols},
 		{"GetToken", sqliteGetTokenSQL, sqliteTokenCols},
 		{"TokenByHash", sqliteTokenByHashSQL, sqliteTokenCols},
+		{"GetUser", sqliteGetUserSQL, sqliteUserCols},
+		{"UserByEmail", sqliteUserByEmailSQL, sqliteUserCols},
+		{"ListUsers", sqliteListUsersSQL, sqliteUserCols},
 	}
 	for _, c := range cases {
 		if !strings.Contains(norm(c.query), norm(c.fragment)) {

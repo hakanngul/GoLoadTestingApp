@@ -1,6 +1,7 @@
 // Package notify delivers "run finished" and "suite finished" notifications
 // to the notification channels stored in the database (Slack incoming
-// webhooks and generic JSON webhooks).
+// webhooks, Slack apps that also attach the run's HTML report, and generic
+// JSON webhooks).
 //
 // Delivery is asynchronous: RunFinished and SuiteFinished only enqueue the
 // event and never block the caller. A small pool of workers loads the
@@ -52,6 +53,10 @@ type Options struct {
 	// PublicURL is the externally reachable base URL of the UI (for example
 	// "https://goload.example.com"). Links are omitted when empty.
 	PublicURL string
+	// PublicURLFunc, when set, is asked for the base URL every time a
+	// message is built and overrides PublicURL (it lets the URL change while
+	// the server runs).
+	PublicURLFunc func() string
 	// Client sends the requests. nil = a client with Timeout.
 	Client *http.Client
 	// Logger receives delivery failures (never URLs). nil = discard.
@@ -65,16 +70,25 @@ type Options struct {
 	// Backoff is the pause before the first retry (doubling). 0 =
 	// DefaultBackoff.
 	Backoff time.Duration
+	// Report renders a run's HTML report for Slack app channels. nil sends
+	// their messages without a file.
+	Report ReportFunc
+	// SlackAPI overrides DefaultSlackAPI (tests).
+	SlackAPI string
 }
 
 // Notifier sends notifications. It is safe for concurrent use.
 type Notifier struct {
 	st      store.NotificationStore
 	base    string
+	baseFn  func() string
 	client  *http.Client
 	log     *slog.Logger
 	timeout time.Duration
 	backoff time.Duration
+	// report and slackBase: see Options.Report and Options.SlackAPI.
+	report    ReportFunc
+	slackBase string
 
 	jobs chan job
 	wg   sync.WaitGroup
@@ -95,10 +109,14 @@ func New(o Options) *Notifier {
 	n := &Notifier{
 		st:      o.Store,
 		base:    strings.TrimRight(o.PublicURL, "/"),
+		baseFn:  o.PublicURLFunc,
 		client:  o.Client,
 		log:     o.Logger,
 		timeout: o.Timeout,
 		backoff: o.Backoff,
+		report:  o.Report,
+
+		slackBase: strings.TrimRight(o.SlackAPI, "/"),
 	}
 	if n.timeout <= 0 {
 		n.timeout = DefaultTimeout
@@ -125,6 +143,14 @@ func New(o Options) *Notifier {
 		go n.worker()
 	}
 	return n
+}
+
+// baseURL is the base of the links in messages ("" = no links).
+func (n *Notifier) baseURL() string {
+	if n.baseFn != nil {
+		return strings.TrimRight(n.baseFn(), "/")
+	}
+	return n.base
 }
 
 // Close stops accepting events, delivers those already queued and waits
@@ -189,15 +215,36 @@ func (n *Notifier) handle(j job) {
 		if !matches(c, j) {
 			continue
 		}
-		body, err := n.payload(c, j)
-		if err != nil {
-			n.log.Error("notify: build payload", "channel", c.ID, "event", j.event, "error", err)
-			continue
-		}
-		if err := n.deliver(context.Background(), c.URL, body); err != nil {
+		if err := n.send(context.Background(), c, j); err != nil {
 			n.log.Error("notify: delivery failed", "channel", c.ID, "event", j.event, "error", err)
 		}
 	}
+}
+
+// send delivers j to channel c, whatever its filters say.
+func (n *Notifier) send(ctx context.Context, c model.NotificationChannel, j job) error {
+	if c.Kind == model.NotifySlackApp {
+		if j.event == model.EventSuiteFinished {
+			return n.sendSlackApp(ctx, c, n.suiteText(j.suite), nil)
+		}
+		return n.sendSlackApp(ctx, c, n.runText(j.run), &j.run)
+	}
+	body, err := n.payload(c, j)
+	if err != nil {
+		return fmt.Errorf("build payload: %w", err)
+	}
+	return n.deliver(ctx, c.URL, body)
+}
+
+// SendRun synchronously sends the finished run r to channel c, ignoring the
+// channel's event subscriptions, only-failures filter and enabled flag (a
+// person asked for it). Slack app channels get the HTML report attached.
+// The error never contains the channel URL or token.
+func (n *Notifier) SendRun(ctx context.Context, c model.NotificationChannel, r model.Run) error {
+	if !isFinal(r.Status) {
+		return errors.New("the run has not finished yet")
+	}
+	return n.send(ctx, c, job{event: model.EventRunFinished, run: r})
 }
 
 // IsFailure reports whether a final run status counts as a failure for the
@@ -276,6 +323,9 @@ func runWithoutYAML(r model.Run) (map[string]json.RawMessage, error) {
 // SendTest synchronously posts a test message to c and returns the
 // delivery error, if any. The error never contains the channel URL.
 func (n *Notifier) SendTest(ctx context.Context, c model.NotificationChannel) error {
+	if c.Kind == model.NotifySlackApp {
+		return n.sendSlackApp(ctx, c, fmt.Sprintf("GoLoad: test notification for channel \"%s\". Notifications are working.", slackEscape(c.Name)), nil)
+	}
 	var v any
 	if c.Kind == model.NotifySlack {
 		v = map[string]string{"text": fmt.Sprintf("GoLoad: test notification for channel \"%s\". Notifications are working.", slackEscape(c.Name))}
@@ -362,6 +412,9 @@ func stripURL(err error) error {
 // the last four characters ("https://hooks.slack.com/…a1b2"). Anything
 // that does not parse as an absolute URL is fully masked.
 func MaskURL(raw string) string {
+	if _, tok, ok := ParseSlackApp(raw); ok {
+		return maskToken(tok)
+	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "…"
@@ -381,8 +434,12 @@ func View(c model.NotificationChannel) model.NotificationView {
 	if events == nil {
 		events = []string{}
 	}
-	return model.NotificationView{
+	v := model.NotificationView{
 		ID: c.ID, Name: c.Name, Kind: c.Kind, URLMasked: MaskURL(c.URL), Events: events,
 		OnlyFailures: c.OnlyFailures, Enabled: c.Enabled, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
+	if ch, _, ok := ParseSlackApp(c.URL); ok {
+		v.SlackChannel = ch
+	}
+	return v
 }

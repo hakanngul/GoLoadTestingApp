@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hakanngul/GoLoadTestingApp/internal/appconfig"
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
 	"github.com/hakanngul/GoLoadTestingApp/internal/store"
 )
@@ -152,7 +153,7 @@ func TestStartRetention(t *testing.T) {
 	logs := &syncBuffer{}
 	log := slog.New(slog.NewTextHandler(logs, nil))
 	ctx, cancel := context.WithCancel(context.Background())
-	wait, err := startRetention(ctx, st, 30*24*time.Hour, log)
+	wait, err := startRetention(ctx, st, appconfig.New(nil, 30*24*time.Hour, ""), log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +169,42 @@ func TestStartRetention(t *testing.T) {
 	if !strings.Contains(logs.String(), "count=1") {
 		t.Fatalf("logs:\n%s", logs.String())
 	}
+	if _, err := st.GetRun(context.Background(), oldID); err == nil {
+		t.Fatal("old run still present")
+	}
+}
+
+// TestStartRetentionFollowsLiveChanges checks the loop idles while the
+// retention is 0 and prunes as soon as it is set (Settings > General).
+func TestStartRetentionFollowsLiveChanges(t *testing.T) {
+	db, oldID := seedPruneDB(t)
+	st, err := store.NewSQLite(context.Background(), strings.TrimPrefix(db, "sqlite:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	logs := &syncBuffer{}
+	log := slog.New(slog.NewTextHandler(logs, nil))
+	live := appconfig.New(nil, 0, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	wait, err := startRetention(ctx, st, live, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, err := st.GetRun(context.Background(), oldID); err != nil {
+		t.Fatalf("a retention of 0 must not delete anything: %v", err)
+	}
+	live.SetRetention(30 * 24 * time.Hour)
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(logs.String(), "retention: deleted old runs") {
+		if time.Now().After(deadline) {
+			t.Fatalf("old run not pruned after the retention was set; logs:\n%s", logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	wait()
 	if _, err := st.GetRun(context.Background(), oldID); err == nil {
 		t.Fatal("old run still present")
 	}

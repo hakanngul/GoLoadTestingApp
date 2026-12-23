@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { ErrorGroup, LiveStats } from '../api/types';
+import { trServer } from '../i18n/server.ts';
 import { fmtDateTime, fmtInt, fmtMs, fmtPct, fmtRps } from '../lib/format';
 import {
   buildStatRows,
@@ -49,6 +51,7 @@ export function LiveStatsPanel({
   /** Run start (ISO); when set, error times are shown as offsets from it. */
   startedAt?: string;
 }) {
+  const { t } = useTranslation(['runs', 'common']);
   const [tab, setTab] = useState<Tab>('stats');
   const [mode, setMode] = useState<StatsMode>('total');
   const groups = stats?.errors ?? [];
@@ -69,9 +72,9 @@ export function LiveStatsPanel({
   return (
     <div className="card live-stats">
       <div className="card-head live-stats-head">
-        <div className="tabs" role="tablist" aria-label="Live tables">
+        <div className="tabs" role="tablist" aria-label={t('liveStats.tablesAria')}>
           <button role="tab" aria-selected={tab === 'stats'} className={tab === 'stats' ? 'on' : ''} onClick={() => setTab('stats')}>
-            Statistics
+            {t('liveStats.statistics')}
           </button>
           <button
             role="tab"
@@ -79,11 +82,11 @@ export function LiveStatsPanel({
             className={tab === 'failures' ? 'on' : ''}
             onClick={() => setTab('failures')}
           >
-            Failures{' '}
+            {t('liveStats.failures')}{' '}
             <span
               key={badgeFlash}
               className={`tab-count ${failures > 0 ? 'bad' : ''} ${badgeFlash > 0 ? 'flash' : ''}`}
-              aria-label={`${failures} failures`}
+              aria-label={t('liveStats.failuresAria', { n: failures })}
             >
               {stats ? fmtInt(failures) : '…'}
             </span>
@@ -91,18 +94,18 @@ export function LiveStatsPanel({
         </div>
         <span className="spacer" />
         {tab === 'stats' && (
-          <div className="segmented sm" role="group" aria-label="Statistics window">
+          <div className="segmented sm" role="group" aria-label={t('liveStats.windowAria')}>
             <button className={mode === 'total' ? 'on' : ''} onClick={() => setMode('total')} aria-pressed={mode === 'total'}>
-              Cumulative
+              {t('liveStats.cumulative')}
             </button>
             <button className={mode === 'current' ? 'on' : ''} onClick={() => setMode('current')} aria-pressed={mode === 'current'}>
-              Last second
+              {t('liveStats.lastSecond')}
             </button>
           </div>
         )}
         {stats && (
-          <span className="muted num live-stats-tick" title="Updated once per second">
-            <span className="live-dot" /> live
+          <span className="muted num live-stats-tick" title={t('liveStats.updatedEverySecond')}>
+            <span className="live-dot" /> {t('liveStats.live')}
           </span>
         )}
       </div>
@@ -131,21 +134,28 @@ function fmtAgoLive(iso: string, now: number): ReactNode {
 
 // ---------------------------------------------------------------- statistics
 
-const STAT_COLS: { key: StatSortKey; label: string; title?: string; width?: number }[] = [
-  { key: 'name', label: 'Name' },
-  { key: 'requests', label: '# Requests', width: 104 },
-  { key: 'fails', label: '# Fails', width: 84 },
-  { key: 'failRate', label: 'Fail %', width: 76 },
-  { key: 'currentRps', label: 'Current RPS', title: 'Requests per second over the last second', width: 100 },
-  { key: 'p50', label: 'Median', width: 84 },
-  { key: 'p90', label: 'p90', width: 84 },
-  { key: 'p95', label: 'p95', width: 84 },
-  { key: 'p99', label: 'p99', width: 84 },
-  { key: 'max', label: 'Max', width: 84 },
-  { key: 'avg', label: 'Avg', width: 84 },
+// Column labels are translated at render time (runs:liveStats.cols.<labelKey>).
+const STAT_COLS: {
+  key: StatSortKey;
+  labelKey: 'name' | 'requests' | 'fails' | 'failRate' | 'currentRps' | 'median' | 'p90' | 'p95' | 'p99' | 'max' | 'avg';
+  hasTitle?: boolean;
+  width?: number;
+}[] = [
+  { key: 'name', labelKey: 'name' },
+  { key: 'requests', labelKey: 'requests', width: 104 },
+  { key: 'fails', labelKey: 'fails', width: 84 },
+  { key: 'failRate', labelKey: 'failRate', width: 76 },
+  { key: 'currentRps', labelKey: 'currentRps', hasTitle: true, width: 100 },
+  { key: 'p50', labelKey: 'median', width: 84 },
+  { key: 'p90', labelKey: 'p90', width: 84 },
+  { key: 'p95', labelKey: 'p95', width: 84 },
+  { key: 'p99', labelKey: 'p99', width: 84 },
+  { key: 'max', labelKey: 'max', width: 84 },
+  { key: 'avg', labelKey: 'avg', width: 84 },
 ];
 
 function StatisticsTable({ stats, mode, seq }: { stats: LiveStats | null; mode: StatsMode; seq: number }) {
+  const { t } = useTranslation(['runs', 'common']);
   const [sort, setSort] = useState<StatSort | null>(null);
   const rows = useMemo(() => sortStatRows(buildStatRows(stats, mode), sort), [stats, mode, sort]);
 
@@ -176,10 +186,10 @@ function StatisticsTable({ stats, mode, seq }: { stats: LiveStats | null; mode: 
                   key={c.key}
                   className={c.key === 'name' ? '' : 'num'}
                   aria-sort={on ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-                  title={c.title}
+                  title={t(`liveStats.cols.${c.labelKey}Title`)}
                 >
                   <button className={`th-sort ${on ? 'on' : ''}`} onClick={() => setSort((s) => nextSort(s, c.key))}>
-                    {c.label}
+                    {t(`liveStats.cols.${c.labelKey}`)}
                     <span className="th-arrow" aria-hidden>
                       {on ? (sort!.dir === 'asc' ? '▲' : '▼') : '▲'}
                     </span>
@@ -195,7 +205,7 @@ function StatisticsTable({ stats, mode, seq }: { stats: LiveStats | null; mode: 
           ) : rows.length <= 1 && rows[0]?.requests === 0 ? (
             <tr>
               <td colSpan={STAT_COLS.length} className="empty" style={{ padding: 24 }}>
-                No requests yet.
+                {t('liveStats.noRequests')}
               </td>
             </tr>
           ) : (
@@ -208,10 +218,12 @@ function StatisticsTable({ stats, mode, seq }: { stats: LiveStats | null; mode: 
 }
 
 function StatTr({ r, flash }: { r: StatRow; flash: string }) {
+  const { t } = useTranslation(['runs', 'common']);
+  const name = r.aggregate ? t('liveStats.aggregated') : r.name;
   return (
     <tr className={`${r.aggregate ? 'agg-row' : ''} ${flash}`}>
-      <td className="stat-name" title={r.name}>
-        {r.name}
+      <td className="stat-name" title={name}>
+        {name}
       </td>
       <td className="num">{fmtInt(r.requests)}</td>
       <td className={`num ${r.fails > 0 ? 'bad' : ''}`}>{fmtInt(r.fails)}</td>
@@ -262,6 +274,7 @@ export function FailuresTable({
   seq?: number;
   maxHeight?: number;
 }) {
+  const { t } = useTranslation(['runs', 'common']);
   const [step, setStep] = useState('');
   const sorted = useMemo(() => sortErrorGroups(groups), [groups]);
   const steps = useMemo(() => errorSteps(groups), [groups]);
@@ -287,9 +300,9 @@ export function FailuresTable({
       {groups && groups.length > 0 && (
         <div className="failures-bar">
           <label className="failures-filter">
-            <span className="muted">Step</span>
+            <span className="muted">{t('failures.step')}</span>
             <select className="input sm" value={step} onChange={(e) => setStep(e.target.value)}>
-              <option value="">All steps ({steps.length})</option>
+              <option value="">{t('failures.allSteps', { n: steps.length })}</option>
               {steps.map((s) => (
                 <option key={s} value={s}>
                   {s}
@@ -299,8 +312,11 @@ export function FailuresTable({
           </label>
           <span className="spacer" />
           <span className="muted num" style={{ fontSize: 12 }}>
-            {fmtInt(total)} failure{total === 1 ? '' : 's'} in {groups.length} group{groups.length === 1 ? '' : 's'}
-            {live ? ' · counts every failed request' : ''}
+            {t('failures.summary', {
+              failures: t('failures.failureCount', { count: total, n: fmtInt(total) }),
+              groups: t('failures.groupCount', { count: groups.length, n: groups.length }),
+            })}
+            {live ? ` · ${t('failures.countsEvery')}` : ''}
           </span>
         </div>
       )}
@@ -317,13 +333,13 @@ export function FailuresTable({
           </colgroup>
           <thead>
             <tr>
-              <th className="num"># Occurrences</th>
-              <th>Step</th>
-              <th>Status</th>
-              <th>Message</th>
-              <th className="num">First seen</th>
-              <th className="num">Last seen</th>
-              <th aria-label="Copy" />
+              <th className="num">{t('failures.occurrences')}</th>
+              <th>{t('failures.step')}</th>
+              <th>{t('failures.status')}</th>
+              <th>{t('failures.message')}</th>
+              <th className="num">{t('failures.firstSeen')}</th>
+              <th className="num">{t('failures.lastSeen')}</th>
+              <th aria-label={t('failures.copy')} />
             </tr>
           </thead>
           <tbody>
@@ -332,8 +348,8 @@ export function FailuresTable({
             ) : shown.length === 0 ? (
               <tr>
                 <td colSpan={7} className="empty fail-empty">
-                  <strong>{groups.length === 0 ? 'No failures' : 'No failures for this step'}</strong>
-                  {groups.length === 0 ? (live ? 'Every request so far succeeded.' : 'Every request succeeded.') : ''}
+                  <strong>{groups.length === 0 ? t('failures.none') : t('failures.noneForStep')}</strong>
+                  {groups.length === 0 ? (live ? t('failures.noneSoFar') : t('failures.noneAtAll')) : ''}
                 </td>
               </tr>
             ) : (
@@ -355,6 +371,7 @@ export function FailuresTable({
 }
 
 function FailureTr({ g, share, fmtTime, flash }: { g: ErrorGroup; share: number; fmtTime: (iso: string) => ReactNode; flash: string }) {
+  const { t } = useTranslation(['runs', 'common']);
   const [open, setOpen] = useState(false);
   const overflow = isOverflowGroup(g);
   const example = errorExample(g);
@@ -366,7 +383,15 @@ function FailureTr({ g, share, fmtTime, flash }: { g: ErrorGroup; share: number;
     if (!el || open) return;
     setLong(el.scrollHeight > el.clientHeight + 1);
   }, [g.message, open]);
-  const toggle = example ? (open ? 'Hide example' : 'Show example') : long && !overflow ? (open ? 'Show less' : 'Show full message') : null;
+  const toggle = example
+    ? open
+      ? t('failures.hideExample')
+      : t('failures.showExample')
+    : long && !overflow
+      ? open
+        ? t('failures.showLess')
+        : t('failures.showFull')
+      : null;
   return (
     <tr className={`${overflow ? 'overflow-row' : ''} ${flash}`}>
       <td className="num">
@@ -378,11 +403,11 @@ function FailureTr({ g, share, fmtTime, flash }: { g: ErrorGroup; share: number;
         </div>
       </td>
       <td className="fail-step" title={g.step}>
-        {overflow && !g.step ? <span className="muted">all steps</span> : g.step || <span className="muted">—</span>}
+        {overflow && !g.step ? <span className="muted">{t('failures.allStepsCell')}</span> : g.step || <span className="muted">—</span>}
       </td>
       <td>
         {overflow ? (
-          <span className="badge plain">mixed</span>
+          <span className="badge plain">{t('failures.mixed')}</span>
         ) : (
           <span className={`status-chip ${errorStatusTone(g.status)}`}>{errorStatusLabel(g.status)}</span>
         )}
@@ -390,15 +415,11 @@ function FailureTr({ g, share, fmtTime, flash }: { g: ErrorGroup; share: number;
       <td>
         {overflow ? (
           <span className="overflow-msg">
-            <Icon name="alert" size={12} /> Other errors — more than 100 distinct errors; the rest are counted here
+            <Icon name="alert" size={12} /> {t('failures.overflow')}
           </span>
         ) : (
-          <div
-            ref={msgRef}
-            className={`fail-msg mono ${open ? '' : 'clamped'}`}
-            title={example ? 'Request-specific parts (IDs, values, times) are shown as {placeholders}' : undefined}
-          >
-            {messageParts(g.message).map((p, i) =>
+          <div ref={msgRef} className={`fail-msg mono ${open ? '' : 'clamped'}`} title={example ? t('failures.placeholders') : undefined}>
+            {messageParts(trServer(g.message)).map((p, i) =>
               p.ph ? (
                 <span key={i} className="fail-ph">
                   {p.text}
@@ -411,8 +432,8 @@ function FailureTr({ g, share, fmtTime, flash }: { g: ErrorGroup; share: number;
         )}
         {open && example && (
           <div className="fail-example">
-            <span className="fail-example-label">{overflow ? 'First error counted here' : 'Example'}</span>
-            <div className="fail-msg mono">{example}</div>
+            <span className="fail-example-label">{overflow ? t('failures.firstOverflow') : t('failures.example')}</span>
+            <div className="fail-msg mono">{trServer(example)}</div>
           </div>
         )}
         {toggle && (
@@ -424,7 +445,7 @@ function FailureTr({ g, share, fmtTime, flash }: { g: ErrorGroup; share: number;
       <td className="num muted">{fmtTime(g.first)}</td>
       <td className="num">{fmtTime(g.last)}</td>
       <td className="actions">
-        {!overflow && <CopyButton text={errorCopyText(g)} label={example ? 'Copy example message' : undefined} />}
+        {!overflow && <CopyButton text={errorCopyText(g)} label={example ? t('failures.copyExample') : undefined} />}
       </td>
     </tr>
   );
@@ -451,7 +472,9 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function CopyButton({ text, label = 'Copy message' }: { text: string; label?: string }) {
+export function CopyButton({ text, label }: { text: string; label?: string }) {
+  const { t } = useTranslation(['runs', 'common']);
+  const labelText = label ?? t('failures.copyMessage');
   const [state, setState] = useState<'idle' | 'ok' | 'fail'>('idle');
   useEffect(() => {
     if (state === 'idle') return;
@@ -461,8 +484,8 @@ export function CopyButton({ text, label = 'Copy message' }: { text: string; lab
   return (
     <button
       className={`btn ghost icon sm copy-btn ${state}`}
-      title={state === 'ok' ? 'Copied' : state === 'fail' ? 'Copy failed' : label}
-      aria-label={label}
+      title={state === 'ok' ? t('failures.copied') : state === 'fail' ? t('failures.copyFailed') : labelText}
+      aria-label={labelText}
       onClick={() => copyText(text).then((ok) => setState(ok ? 'ok' : 'fail'))}
     >
       <Icon name={state === 'ok' ? 'check' : 'copy'} size={13} />

@@ -89,6 +89,29 @@ type authExec struct {
 	mu       sync.Mutex
 	cache    map[string]*authEntry
 	inflight map[string]*authCall
+	// failed tracks consecutive failed logins per key (see loginBackoff).
+	failed map[string]*loginFailure
+	// backoffBase and backoffMax bound the wait after a failed login
+	// (defaults loginBackoffBase, loginBackoffMax; tests shorten them).
+	backoffBase, backoffMax time.Duration
+}
+
+// Login backoff: after n consecutive failed logins for the same key, the
+// next login is not attempted before backoffBase * 2^(n-1) (capped at
+// backoffMax) has passed since the failure. Iterations that need that key
+// meanwhile wait instead of hitting the login endpoint, so a login that
+// fails (wrong password, rate limit, captcha) is retried about once per
+// backoff window per load generator rather than by every virtual user in
+// a tight loop. A successful login resets the count.
+const (
+	loginBackoffBase = time.Second
+	loginBackoffMax  = 30 * time.Second
+)
+
+// loginFailure is the backoff state of one key.
+type loginFailure struct {
+	n     int       // consecutive failures
+	until time.Time // no new login attempt before this
 }
 
 // authEntry is a successful login; vars and cookies are never modified
@@ -133,7 +156,7 @@ func newAuth(sc *scenario.Scenario, opts Options) (protocol.Executor, func(), er
 			} else {
 				stepValue = basicValue(a.Username, a.Password)
 			}
-		case scenario.AuthLogin, scenario.AuthBearer:
+		case scenario.AuthLogin, scenario.AuthBearer, scenario.AuthProfileType:
 			v := a.ValueTemplate()
 			if strings.Contains(v, "{{") {
 				ae.headerTmpl = v
@@ -164,12 +187,19 @@ func newAuth(sc *scenario.Scenario, opts Options) (protocol.Executor, func(), er
 	if err != nil {
 		return nil, nil, err
 	}
+	if a.Type == scenario.AuthProfileType {
+		tmpl := ""
+		if stepValue != "" {
+			tmpl = a.ValueTemplate()
+		}
+		return newProfile(sc, opts, inner, closeInner, tmpl)
+	}
 	ae.inner, ae.closeInner = inner, closeInner
 
 	if a.Type == scenario.AuthLogin {
 		ls := *a.Login
 		ls.Name = scenario.AuthLoginStep
-		ls.ThinkTime = scenario.Duration{}
+		ls.ThinkTime = scenario.Think{}
 		if ls.Method == "" {
 			ls.Method = scenario.DefaultLoginMethod
 		}
@@ -182,6 +212,8 @@ func newAuth(sc *scenario.Scenario, opts Options) (protocol.Executor, func(), er
 		ae.refresh = a.Refresh.Duration
 		ae.cache = make(map[string]*authEntry)
 		ae.inflight = make(map[string]*authCall)
+		ae.failed = make(map[string]*loginFailure)
+		ae.backoffBase, ae.backoffMax = loginBackoffBase, loginBackoffMax
 		if !ae.shared {
 			ae.keyParts = loginKeyParts(&ls, sc.Target.Headers)
 			ae.keyConst = true
@@ -306,14 +338,28 @@ func (ae *authExec) setHeaderVar(vars map[string]string) {
 }
 
 // acquire returns a fresh login entry for key, logging in if needed.
-// loggedIn reports whether this call performed (and reported) the login.
-// ok is false if the iteration must end (login failed or ctx cancelled).
+// loggedIn reports whether this call performed (and reported) the login
+// or waited out a login backoff; either way the first real step must
+// measure from its own start. ok is false if the iteration must end
+// (login failed or ctx cancelled).
 func (ae *authExec) acquire(ctx context.Context, key string, vars map[string]string, start time.Time, sink func(protocol.Result)) (ent *authEntry, loggedIn, ok bool) {
+	waited := false
 	for {
 		ae.mu.Lock()
 		if e := ae.cache[key]; e != nil && (ae.refresh <= 0 || time.Since(e.obtained) < ae.refresh) {
 			ae.mu.Unlock()
-			return e, false, true
+			return e, waited, true
+		}
+		if f := ae.failed[key]; f != nil && ae.inflight[key] == nil {
+			if d := time.Until(f.until); d > 0 {
+				ae.mu.Unlock()
+				if !sleep(ctx, d) {
+					return nil, false, false
+				}
+				// The backoff wait is not latency of the target.
+				waited, start = true, time.Now()
+				continue
+			}
 		}
 		if c := ae.inflight[key]; c != nil {
 			ae.mu.Unlock()
@@ -324,7 +370,7 @@ func (ae *authExec) acquire(ctx context.Context, key string, vars map[string]str
 			}
 			switch {
 			case c.entry != nil:
-				return c.entry, false, true
+				return c.entry, waited, true
 			case c.cancelled:
 				if ctx.Err() != nil {
 					return nil, false, false
@@ -365,8 +411,10 @@ func (ae *authExec) acquire(ctx context.Context, key string, vars map[string]str
 			}
 			ae.cache[key] = e
 			c.entry = e
+			delete(ae.failed, key)
 		default:
 			c.res = res
+			ae.noteFailure(key)
 		}
 		ae.mu.Unlock()
 		close(c.done)
@@ -380,6 +428,22 @@ func (ae *authExec) acquire(ctx context.Context, key string, vars map[string]str
 		}
 		return c.entry, true, true
 	}
+}
+
+// noteFailure records a failed login for key and sets its backoff.
+// ae.mu must be held.
+func (ae *authExec) noteFailure(key string) {
+	f := ae.failed[key]
+	if f == nil {
+		f = &loginFailure{}
+		ae.failed[key] = f
+	}
+	f.n++
+	d := ae.backoffBase
+	for i := 1; i < f.n && d < ae.backoffMax; i++ {
+		d *= 2
+	}
+	f.until = time.Now().Add(min(d, ae.backoffMax))
 }
 
 // invalidate drops the cached login for key if it is still ent (a newer

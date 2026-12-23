@@ -1,0 +1,339 @@
+/* ==========================================================================
+   Dashboard sidebar (src/App.tsx, Shell). Everything is scoped under
+   .dash-shell, which the app root carries only on /dashboard, so the sidebar
+   of every other page is unchanged.
+
+   - 200px wide; a collapse button switches to an icon-only 64px mode
+     (.collapsed, remembered in localStorage 'goload.dashboard.sidebar').
+   - 768-1023px: icon-only automatically, the collapse button is hidden.
+   - below 768px: off-canvas drawer opened by .dash-burger (.drawer-open),
+     with .dash-backdrop behind it.
+
+   Dark theme uses the dashboard design tokens; the accent is #FFDF00 with the
+   default (yellow) palette and the instance palette's brand colour otherwise
+   (same rule as dashboard.css). Light theme uses the app's sidebar tokens.
+   ========================================================================== */
+.dash-shell {
+  --sb-w: 200px;
+  --sb-bg: var(--sidebar);
+  --sb-text: var(--sidebar-text);
+  --sb-text-active: var(--sidebar-active);
+  --sb-hover: var(--sidebar-hover);
+  --sb-border: var(--sidebar-border);
+  --sb-muted: var(--sidebar-muted);
+  --sb-accent: var(--accent-line);
+  --sb-accent-soft: var(--accent-soft);
+  --sb-accent-icon: var(--accent-fg);
+}
+:root[data-theme='dark'] .dash-shell {
+  --sb-bg: #090b0f;
+  --sb-text: #8992a3;
+  --sb-text-active: #f3f4f6;
+  --sb-hover: #20242d;
+  --sb-border: #2c303a;
+  --sb-muted: #6b7383;
+  --sb-accent: var(--color-brand);
+  --sb-accent-soft: color-mix(in srgb, var(--color-brand) 12%, transparent);
+  --sb-accent-icon: var(--color-brand-fg);
+}
+:root[data-theme='dark'][data-palette='yellow'] .dash-shell,
+:root[data-theme='dark']:not([data-palette]) .dash-shell {
+  --sb-accent: #ffdf00;
+  --sb-accent-soft: rgba(255, 223, 0, 0.12);
+  --sb-accent-icon: #ffdf00;
+}
+
+/* ---------- layout ---------- */
+.app.dash-shell {
+  grid-template-columns: var(--sb-w) minmax(0, 1fr);
+  background: linear-gradient(to right, var(--sb-bg) var(--sb-w), transparent var(--sb-w));
+}
+.dash-shell .sidebar {
+  background: var(--sb-bg);
+  color: var(--sb-text);
+  border-right: 1px solid var(--sb-border);
+}
+.dash-shell .sidebar-inner {
+  overflow-y: auto;
+}
+
+/* ---------- items ---------- */
+.dash-shell .nav a,
+.dash-shell .nav-btn {
+  color: var(--sb-text);
+}
+.dash-shell .nav a:hover,
+.dash-shell .nav-btn:hover {
+  background: var(--sb-hover);
+  color: var(--sb-text-active);
+}
+.dash-shell .nav a.active {
+  background: var(--sb-accent-soft);
+  color: var(--sb-text-active);
+  border-radius: 0 5px 5px 0;
+  box-shadow: inset 3px 0 0 var(--sb-accent);
+}
+.dash-shell .nav a.active svg {
+  color: var(--sb-accent-icon);
+}
+.dash-shell .nav a.nav-group.section-active {
+  color: var(--sb-text-active);
+}
+.dash-shell .nav a.nav-group.section-active svg {
+  color: var(--sb-accent-icon);
+}
+.dash-shell .nav a:focus-visible,
+.dash-shell .nav-btn:focus-visible,
+.dash-shell .theme-toggle button:focus-visible {
+  outline-color: var(--sb-accent);
+}
+.dash-shell .sidebar-user .su-role {
+  color: var(--sb-muted);
+}
+.dash-shell .sidebar-foot {
+  border-top-color: var(--sb-border);
+  color: var(--sb-muted);
+}
+.dash-shell .theme-toggle {
+  border-color: var(--sb-border);
+}
+.dash-shell .theme-toggle button {
+  color: var(--sb-muted);
+}
+.dash-shell .theme-toggle button:hover {
+  color: var(--sb-text-active);
+}
+.dash-shell .theme-toggle button.on {
+  background: var(--sb-hover);
+  color: var(--sb-text-active);
+}
+
+/* collapse button: chevron points left (collapse) or right (expand) */
+.dash-shell .sidebar-collapse {
+  margin-top: 6px;
+}
+.dash-shell .sidebar-collapse svg {
+  transform: rotate(90deg);
+  transition: transform var(--transition);
+}
+.dash-shell.collapsed .sidebar-collapse svg {
+  transform: rotate(-90deg);
+}
+
+/* compact brand mark, shown only in icon-only mode */
+.dash-shell .brand-mark {
+  display: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--sb-accent);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* mobile-only parts */
+.dash-burger {
+  display: none;
+}
+.dash-backdrop {
+  display: none;
+}
+
+/* ---------- icon-only mode (64px) ---------- */
+@media (min-width: 768px) {
+  .app.dash-shell.collapsed {
+    --sb-w: 64px;
+  }
+  .dash-shell.collapsed .sidebar-inner {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .dash-shell.collapsed .brand {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .dash-shell.collapsed .brand-logo-svg {
+    display: none;
+  }
+  .dash-shell.collapsed .brand-mark {
+    display: grid;
+  }
+  .dash-shell.collapsed .nav a,
+  .dash-shell.collapsed .nav-btn {
+    justify-content: center;
+    gap: 0;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .dash-shell.collapsed .nav a.active {
+    border-radius: 0 5px 5px 0;
+  }
+  /* Collapsed: the report pages are icons like the rest, without indent. */
+  .dash-shell.collapsed .nav .nav-sub a {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  /* labels stay in the DOM for screen readers */
+  .dash-shell.collapsed .nav-label,
+  .dash-shell.collapsed .sidebar-user,
+  .dash-shell.collapsed .sidebar-foot-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .dash-shell.collapsed .sidebar-foot {
+    flex-direction: column;
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 8px;
+  }
+  .dash-shell.collapsed .sidebar-foot .grow {
+    display: none;
+  }
+  .dash-shell.collapsed .theme-toggle {
+    flex-direction: column;
+  }
+}
+
+/* 768-1023px: icon-only without a choice, so the collapse button goes away */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app.dash-shell {
+    --sb-w: 64px;
+  }
+  .dash-shell .sidebar-inner {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .dash-shell .brand {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .dash-shell .brand-logo-svg {
+    display: none;
+  }
+  .dash-shell .brand-mark {
+    display: grid;
+  }
+  .dash-shell .nav a,
+  .dash-shell .nav-btn {
+    justify-content: center;
+    gap: 0;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .dash-shell .nav a.active {
+    border-radius: 0 5px 5px 0;
+  }
+  .dash-shell .nav-label,
+  .dash-shell .sidebar-user,
+  .dash-shell .sidebar-foot-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .dash-shell .sidebar-foot {
+    flex-direction: column;
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+    gap: 8px;
+  }
+  .dash-shell .sidebar-foot .grow {
+    display: none;
+  }
+  .dash-shell .theme-toggle {
+    flex-direction: column;
+  }
+  .dash-shell .sidebar-collapse {
+    display: none;
+  }
+}
+
+/* ---------- below 768px: off-canvas drawer ---------- */
+@media (max-width: 767px) {
+  .app.dash-shell {
+    grid-template-columns: minmax(0, 1fr);
+    background: none;
+  }
+  .dash-shell .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 50;
+    width: var(--sb-w);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition:
+      transform 160ms ease,
+      visibility 0s linear 160ms;
+  }
+  .dash-shell.drawer-open .sidebar {
+    transform: none;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+  .dash-shell .sidebar-inner {
+    height: 100%;
+  }
+  .dash-shell .sidebar-collapse {
+    display: none;
+  }
+  .dash-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: var(--backdrop);
+  }
+  .dash-burger {
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    margin-bottom: 12px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .dash-burger:hover {
+    background: var(--surface-3);
+  }
+  .dash-burger:focus-visible {
+    outline: 2px solid var(--accent-line);
+    outline-offset: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-shell .sidebar,
+  .dash-shell .sidebar-collapse svg {
+    transition: none;
+  }
+}
+
+@media print {
+  .app.dash-shell {
+    display: block;
+    background: none;
+  }
+}

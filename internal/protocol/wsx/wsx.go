@@ -133,7 +133,7 @@ type step struct {
 	headers   []header
 	host      string
 	hostTmpl  bool
-	think     time.Duration
+	think     scenario.Think
 
 	msgs       []message
 	lastExpect int // index of the last message with an Expect, -1 if none
@@ -253,7 +253,7 @@ func (e *Executor) compileStep(s *scenario.Step, targetHeaders map[string]string
 		name:       s.Name,
 		path:       s.Path,
 		pathTmpl:   strings.Contains(s.Path, "{{"),
-		think:      s.ThinkTime.Duration,
+		think:      s.ThinkTime,
 		lastExpect: -1,
 	}
 	if st.name == "" {
@@ -380,7 +380,7 @@ func (e *Executor) Iterate(ctx context.Context, vars map[string]string, intended
 				vars[extracted[j]] = extracted[j+1]
 			}
 		}
-		if t := e.steps[i].think; t > 0 && !sleep(ctx, t) {
+		if t := e.steps[i].think.Sample(); t > 0 && !sleep(ctx, t) {
 			return
 		}
 	}

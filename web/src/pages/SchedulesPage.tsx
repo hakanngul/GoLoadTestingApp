@@ -1,10 +1,14 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import type { Schedule, ScheduleRequest } from '../api/types';
-import { ConfirmDialog, ErrorAlert, Icon, Loading } from '../components/ui';
+import { ConfirmDialog, EmptyState, ErrorAlert, Icon, Loading } from '../components/ui';
+import { trServer } from '../i18n/server.ts';
 import { useAsync, useNow } from '../lib/hooks';
 import { describeScheduleLoad, describeWhen, fmtInZone, fmtRelative, lastRunLink, runNowPath, statusTone } from '../lib/schedule';
+import { CardPage } from '../components/cards/CardPage';
+import { pageCatalog, pinnedCard } from '../lib/sharedCards';
 
 // The dialog renders a recharts preview; load it on demand.
 const ScheduleDialog = lazy(() => import('../components/ScheduleDialog').then((m) => ({ default: m.ScheduleDialog })));
@@ -29,6 +33,11 @@ function toRequest(s: Schedule, enabled: boolean): ScheduleRequest {
 }
 
 export function SchedulesPage() {
+  const { t } = useTranslation(['suites', 'common']);
+  const catalog = useMemo(
+    () => pageCatalog([pinnedCard('schedules-table', t('schedules.page.cardTitle'), t('schedules.page.cardDesc'))]),
+    [t],
+  );
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
   const focus = params.get('focus') ?? '';
@@ -96,154 +105,175 @@ export function SchedulesPage() {
     <>
       <div className="page-head">
         <div>
-          <h1>Schedules</h1>
-          <div className="page-sub">Planned runs of a test or a test suite — once at a date and time, or on a repeating schedule</div>
+          <h1>{t('schedules.page.title')}</h1>
+          <div className="page-sub">{t('schedules.page.sub')}</div>
         </div>
         <span className="spacer" />
         <button className="btn primary" onClick={() => setEditing('new')} disabled={noTests || !tests.data}>
-          <Icon name="plus" size={14} /> New schedule
+          <Icon name="plus" size={14} /> {t('schedules.page.newSchedule')}
         </button>
       </div>
 
-      {schedules.error && !schedules.data ? <ErrorAlert error={schedules.error} title="Failed to load schedules" /> : null}
-      <ErrorAlert error={actionErr} title="Action failed" />
+      {schedules.error && !schedules.data ? <ErrorAlert error={schedules.error} title={t('schedules.page.loadFailed')} /> : null}
+      <ErrorAlert error={actionErr} title={t('schedules.page.actionFailed')} />
 
-      <div className="card">
-        {schedules.loading && !schedules.data ? (
-          <Loading />
-        ) : list.length === 0 ? (
-          <div className="empty">
-            <strong>No schedules yet</strong>
-            {noTests ? (
-              <>
-                Create a test first, then plan when it runs. <Link to="/">Tests</Link>
-              </>
-            ) : (
-              <>
-                Plan a test to run at a set time — with its own users, rate and duration.{' '}
-                <button className="linklike" onClick={() => setEditing('new')}>
-                  New schedule
-                </button>
-              </>
-            )}
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table className="t sched-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>When</th>
-                  <th>Next run</th>
-                  <th>Last result</th>
-                  <th>Load</th>
-                  <th>Enabled</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {list.map((s) => {
-                  const link = lastRunLink(s);
-                  return (
-                    <tr key={s.id} id={`sched-${s.id}`} className={s.id === focus ? 'focus-row' : ''}>
-                      <td className="name-cell">
-                        <button className="linklike" onClick={() => setEditing(s)}>
-                          {s.name}
-                        </button>
-                        <div className="sub">
-                          {s.suite_id ? (
-                            <>
-                              Suite: <Link to={`/suites/${s.suite_id}`}>{s.suite_name || s.suite_id}</Link>
-                            </>
-                          ) : (
-                            <Link to={`/tests/${s.test_id}`}>{s.test_name}</Link>
-                          )}
-                          {s.workers > 1 ? ` · ${s.workers} workers` : ''}
-                        </div>
-                      </td>
-                      <td>
-                        <div className="when-cell">{describeWhen(s)}</div>
-                        <div className="sub muted">{s.overlap === 'queue' ? 'waits if a run is active' : 'skips if a run is active'}</div>
-                      </td>
-                      <td>
-                        {s.enabled && s.next_run_at ? (
-                          <>
-                            <div className="num-left">{fmtInZone(s.next_run_at, s.timezone)}</div>
-                            <div className="sub accent-text">{fmtRelative(s.next_run_at, now)}</div>
-                          </>
-                        ) : (
-                          <span className="muted">{s.enabled ? '—' : s.kind === 'once' && s.last_status ? 'done' : 'paused'}</span>
-                        )}
-                      </td>
-                      <td>
-                        {s.last_status ? (
-                          <div title={s.last_message || undefined}>
-                            <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                              <span className={`badge ${statusTone(s.last_status)}`}>{s.last_status}</span>
-                              {link && (
-                                <Link to={link.to} className="small-link">
-                                  {link.label}
-                                </Link>
+      <CardPage
+        pageId="schedules"
+        catalog={catalog}
+        own={{
+          'schedules-table': () => (
+            <div className="card">
+              {schedules.loading && !schedules.data ? (
+                <Loading />
+              ) : list.length === 0 ? (
+                <EmptyState title={t('schedules.page.emptyTitle')}>
+                  {noTests ? (
+                    <Trans t={t} i18nKey="schedules.page.emptyNoTests" components={{ a: <Link to="/tests" /> }} />
+                  ) : (
+                    <Trans
+                      t={t}
+                      i18nKey="schedules.page.emptyPlan"
+                      components={{ button: <button className="linklike" onClick={() => setEditing('new')} /> }}
+                    />
+                  )}
+                </EmptyState>
+              ) : (
+                <div className="table-wrap">
+                  <table className="t sched-table">
+                    <thead>
+                      <tr>
+                        <th>{t('schedules.page.colName')}</th>
+                        <th>{t('schedules.page.colWhen')}</th>
+                        <th>{t('schedules.page.colNextRun')}</th>
+                        <th>{t('schedules.page.colLastResult')}</th>
+                        <th>{t('schedules.page.colLoad')}</th>
+                        <th>{t('schedules.page.colEnabled')}</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {list.map((s) => {
+                        const link = lastRunLink(s);
+                        return (
+                          <tr key={s.id} id={`sched-${s.id}`} className={s.id === focus ? 'focus-row' : ''}>
+                            <td className="name-cell">
+                              <button className="linklike" onClick={() => setEditing(s)}>
+                                {s.name}
+                              </button>
+                              <div className="sub">
+                                {s.suite_id ? (
+                                  <Trans
+                                    t={t}
+                                    i18nKey="schedules.page.suiteOf"
+                                    values={{ name: s.suite_name || s.suite_id }}
+                                    components={{ a: <Link to={`/suites/${s.suite_id}`} /> }}
+                                  />
+                                ) : (
+                                  <Link to={`/tests/${s.test_id}`}>{s.test_name}</Link>
+                                )}
+                                {s.workers > 1 ? t('schedules.page.workers', { n: s.workers }) : ''}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="when-cell">{describeWhen(s)}</div>
+                              <div className="sub muted">
+                                {s.overlap === 'queue' ? t('schedules.page.overlapQueue') : t('schedules.page.overlapSkip')}
+                              </div>
+                            </td>
+                            <td>
+                              {s.enabled && s.next_run_at ? (
+                                <>
+                                  <div className="num-left">{fmtInZone(s.next_run_at, s.timezone)}</div>
+                                  <div className="sub accent-text">{fmtRelative(s.next_run_at, now)}</div>
+                                </>
+                              ) : (
+                                <span className="muted">
+                                  {s.enabled
+                                    ? '—'
+                                    : s.kind === 'once' && s.last_status
+                                      ? t('schedules.page.done')
+                                      : t('schedules.page.paused')}
+                                </span>
                               )}
-                            </span>
-                            <div className="sub muted">
-                              {fmtRelative(s.last_run_at, now)}
-                              {s.last_message ? ` · ${s.last_message}` : ''}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="muted">not run yet</span>
-                        )}
-                      </td>
-                      <td className="text-2 load-cell">{describeScheduleLoad(s)}</td>
-                      <td>
-                        <button
-                          className={`switch ${s.enabled ? 'on' : ''}`}
-                          role="switch"
-                          aria-checked={s.enabled}
-                          aria-label={`${s.enabled ? 'Disable' : 'Enable'} ${s.name}`}
-                          disabled={busyId === s.id || (!s.enabled && s.kind === 'once')}
-                          title={!s.enabled && s.kind === 'once' ? 'Edit the date to enable a one-time schedule again' : undefined}
-                          onClick={() => toggle(s)}
-                        >
-                          <span className="switch-knob" />
-                        </button>
-                      </td>
-                      <td className="actions">
-                        <button
-                          className="btn sm"
-                          onClick={() => runNow(s)}
-                          disabled={busyId === s.id}
-                          title="Start a run now with this schedule's settings"
-                        >
-                          <Icon name="play" size={11} /> Run
-                        </button>
-                        <button className="btn sm ghost icon" onClick={() => setEditing(s)} title="Edit" aria-label={`Edit ${s.name}`}>
-                          <Icon name="edit" size={14} />
-                        </button>
-                        <button
-                          className="btn sm ghost icon danger"
-                          onClick={() => {
-                            setDelErr(null);
-                            setDeleting(s);
-                          }}
-                          title="Delete"
-                          aria-label={`Delete ${s.name}`}
-                        >
-                          <Icon name="trash" size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                            </td>
+                            <td>
+                              {s.last_status ? (
+                                <div title={s.last_message ? trServer(s.last_message) : undefined}>
+                                  <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                                    <span className={`badge ${statusTone(s.last_status)}`}>
+                                      {t(`schedules.lastStatus.${s.last_status}`)}
+                                    </span>
+                                    {link && (
+                                      <Link to={link.to} className="small-link">
+                                        {link.label}
+                                      </Link>
+                                    )}
+                                  </span>
+                                  <div className="sub muted">
+                                    {fmtRelative(s.last_run_at, now)}
+                                    {s.last_message ? ` · ${trServer(s.last_message)}` : ''}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="muted">{t('schedules.page.notRunYet')}</span>
+                              )}
+                            </td>
+                            <td className="text-2 load-cell">{describeScheduleLoad(s)}</td>
+                            <td>
+                              <button
+                                className={`switch ${s.enabled ? 'on' : ''}`}
+                                role="switch"
+                                aria-checked={s.enabled}
+                                aria-label={t(s.enabled ? 'schedules.page.disable' : 'schedules.page.enable', { name: s.name })}
+                                disabled={busyId === s.id || (!s.enabled && s.kind === 'once')}
+                                title={!s.enabled && s.kind === 'once' ? t('schedules.page.enableOnceTitle') : undefined}
+                                onClick={() => toggle(s)}
+                              >
+                                <span className="switch-knob" />
+                              </button>
+                            </td>
+                            <td className="actions">
+                              <button
+                                className="btn sm"
+                                onClick={() => runNow(s)}
+                                disabled={busyId === s.id}
+                                title={t('schedules.page.runNowTitle')}
+                              >
+                                <Icon name="play" size={11} /> {t('common:actions.run')}
+                              </button>
+                              <button
+                                className="btn sm ghost icon"
+                                onClick={() => setEditing(s)}
+                                title={t('common:actions.edit')}
+                                aria-label={t('schedules.page.editAria', { name: s.name })}
+                              >
+                                <Icon name="edit" size={14} />
+                              </button>
+                              <button
+                                className="btn sm ghost icon danger"
+                                onClick={() => {
+                                  setDelErr(null);
+                                  setDeleting(s);
+                                }}
+                                title={t('common:actions.delete')}
+                                aria-label={t('schedules.page.deleteAria', { name: s.name })}
+                              >
+                                <Icon name="trash" size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ),
+        }}
+      />
       <p className="hint" style={{ marginTop: 10 }}>
-        Schedules run inside this server: it must be running at fire time. An occurrence missed while it was stopped is recorded as{' '}
-        <b>missed</b> and is not run late. Times are evaluated in each schedule&apos;s time zone (daylight saving aware).
+        <Trans t={t} i18nKey="schedules.page.footnote" components={{ b: <b /> }} />
       </p>
 
       {editing && (
@@ -262,12 +292,8 @@ export function SchedulesPage() {
       )}
       {deleting && (
         <ConfirmDialog
-          title="Delete schedule?"
-          message={
-            <>
-              <strong>{deleting.name}</strong> will no longer start runs. Runs it already started are kept.
-            </>
-          }
+          title={t('schedules.page.deleteTitle')}
+          message={<Trans t={t} i18nKey="schedules.page.deleteMessage" values={{ name: deleting.name }} components={{ b: <strong /> }} />}
           busy={delBusy}
           error={delErr}
           onConfirm={doDelete}

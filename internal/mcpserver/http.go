@@ -33,6 +33,10 @@ type HTTPOptions struct {
 	// PublicURL is used in links returned to the agent (serve -public-url).
 	// Empty = derived from the request (X-Forwarded-Proto/-Host or Host).
 	PublicURL string
+	// PublicURLFunc, when set, is asked for the public URL on every request
+	// and wins over PublicURL, so the URL can change while the server runs
+	// (Settings). An empty answer falls back to the request like PublicURL.
+	PublicURLFunc func() string
 	// AuthRequired is true when the API enforces a bearer token. Requests
 	// without a token the API accepts are then answered 401 before any MCP
 	// processing.
@@ -56,6 +60,9 @@ func HTTPHandler(api http.Handler, opts HTTPOptions) http.Handler {
 	}
 	getServer := func(r *http.Request) *mcp.Server {
 		pub := opts.PublicURL
+		if opts.PublicURLFunc != nil {
+			pub = opts.PublicURLFunc()
+		}
 		if pub == "" {
 			pub = requestBaseURL(r)
 		}

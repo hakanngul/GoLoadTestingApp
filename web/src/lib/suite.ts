@@ -1,5 +1,6 @@
 // Helpers for test suites (pure; unit-tested in test/suite.test.mjs).
 import type { Suite, SuiteItemStatus, SuiteRequest, SuiteRun, SuiteRunItem } from '../api/types';
+import { t } from '../i18n/index.ts';
 import { buildLoadOverride, defaultLoadForm, loadFormFromOverride, type LoadForm } from './schedule.ts';
 import type { LoadModel } from './scenario.ts';
 
@@ -162,11 +163,16 @@ export function itemDurationS(it: SuiteRunItem, now = Date.now()): number | unde
 
 /** One-line description of how a suite runs. */
 export function describeMode(s: Pick<Suite, 'mode' | 'stop_on_failure' | 'gap_ms'>): string {
-  if (s.mode === 'parallel') return 'All tests at once';
-  const parts = ['One after another'];
-  if (s.gap_ms > 0) parts.push(`${Math.round(s.gap_ms / 1000)} s pause`);
-  if (s.stop_on_failure) parts.push('stops on first failure');
+  if (s.mode === 'parallel') return t('suites:suites.mode.parallel');
+  const parts: string[] = [t('suites:suites.mode.sequential')];
+  if (s.gap_ms > 0) parts.push(t('suites:suites.mode.pause', { n: Math.round(s.gap_ms / 1000) }));
+  if (s.stop_on_failure) parts.push(t('suites:suites.mode.stopOnFailure'));
   return parts.join(' · ');
+}
+
+/** Text of a suite item status ("pending", "skipped" or a run status). */
+export function itemStatusLabel(s: SuiteItemStatus): string {
+  return s === 'pending' || s === 'skipped' ? t(`suites:suites.itemStatus.${s}`) : t(`common:status.${s}`);
 }
 
 /** Per-test-case numbers of one suite run in the trend. */

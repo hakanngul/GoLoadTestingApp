@@ -2,6 +2,9 @@
 // time-zone formatting and the load-override form. No DOM access, so they
 // run under `node --test` (see test/schedule.test.mjs).
 import type { LoadOverride, Schedule, ScheduleKind, ScheduleRequest, ScheduleStatus } from '../api/types';
+import { t } from '../i18n/index.ts';
+import { dateLocale } from '../i18n/lang.ts';
+import { trServer } from '../i18n/server.ts';
 import { parseDuration, stagesToProfile, type FormStage, type LoadModel, type ProfilePoint } from './scenario.ts';
 
 // ---------- recurrence presets <-> cron ----------
@@ -18,7 +21,13 @@ export interface Recurrence {
   cron: string;
 }
 
-export const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+/** Short weekday name (0 = Sunday): "Mon" / "Pzt". */
+export const dayShort = (d: number): string => t(`suites:schedules.weekday.short.${DAY_KEYS[d]}`);
+/** Full weekday name (0 = Sunday). */
+export const dayLong = (d: number): string => t(`suites:schedules.weekday.long.${DAY_KEYS[d]}`);
+/** Two-letter weekday for the day chips (0 = Sunday). */
+export const dayChip = (d: number): string => t(`suites:schedules.weekday.chip.${DAY_KEYS[d]}`);
 /** Monday-first order for weekday chips. */
 export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
@@ -67,54 +76,67 @@ export function cronToRecurrence(expr: string): Recurrence {
   return { preset: 'cron', time: '03:00', days: [], cron };
 }
 
-/** Short English description of a cron expression. */
+/** "Sundays at 00:00": English adds "days" to the short name, other languages use the full name. */
+const daysAt = (d: number, time: string): string =>
+  t('suites:schedules.cron.dayAt', { day: dayShort(d), dayLong: dayLong(d), time });
+
+/** Short description of a cron expression in the current language. */
 export function describeCron(expr: string): string {
   const r = cronToRecurrence(expr);
-  if (r.preset === 'daily') return `Daily at ${r.time}`;
-  if (r.preset === 'weekdays') return `Weekdays at ${r.time}`;
+  if (r.preset === 'daily') return t('suites:schedules.cron.daily', { time: r.time });
+  if (r.preset === 'weekdays') return t('suites:schedules.cron.weekdays', { time: r.time });
   if (r.preset === 'weekly') {
     const d = r.days;
-    if (d.length === 7) return `Daily at ${r.time}`;
-    if (d.length === 2 && d[0] === 0 && d[1] === 6) return `Weekends at ${r.time}`;
-    if (d.length === 1) return `${DAY_SHORT[d[0]]}days at ${r.time}`;
+    if (d.length === 7) return t('suites:schedules.cron.daily', { time: r.time });
+    if (d.length === 2 && d[0] === 0 && d[1] === 6) return t('suites:schedules.cron.weekends', { time: r.time });
+    if (d.length === 1) return daysAt(d[0], r.time);
     const order = WEEK_ORDER.filter((x) => d.includes(x));
-    return `${order.map((x) => DAY_SHORT[x]).join(', ')} at ${r.time}`;
+    return t('suites:schedules.cron.daysAt', { days: order.map((x) => dayShort(x)).join(', '), time: r.time });
   }
   const c = r.cron;
   const f = c.split(' ');
-  if (c === '* * * * *') return 'Every minute';
+  if (c === '* * * * *') return t('suites:schedules.cron.everyMinute');
   if (f.length === 5 && f.slice(2).join(' ') === '* * *') {
     const every = /^\*\/(\d+)$/.exec(f[0]);
-    if (every && f[1] === '*') return `Every ${every[1]} minutes`;
-    if (/^\d{1,2}$/.test(f[0]) && f[1] === '*') return `Hourly at :${pad2(Number(f[0]))}`;
+    if (every && f[1] === '*') return t('suites:schedules.cron.everyNMinutes', { n: every[1] });
+    if (/^\d{1,2}$/.test(f[0]) && f[1] === '*') return t('suites:schedules.cron.hourly', { min: pad2(Number(f[0])) });
     const hours = /^\*\/(\d+)$/.exec(f[1]);
-    if (/^\d{1,2}$/.test(f[0]) && hours) return `Every ${hours[1]} hours at :${pad2(Number(f[0]))}`;
+    if (/^\d{1,2}$/.test(f[0]) && hours) {
+      return t('suites:schedules.cron.everyNHours', { n: hours[1], min: pad2(Number(f[0])) });
+    }
   }
-  const macros: Record<string, string> = {
-    '@hourly': 'Hourly at :00',
-    '@daily': 'Daily at 00:00',
-    '@midnight': 'Daily at 00:00',
-    '@weekly': 'Sundays at 00:00',
-    '@monthly': 'Monthly on the 1st at 00:00',
-    '@yearly': 'Yearly on 1 Jan at 00:00',
-    '@annually': 'Yearly on 1 Jan at 00:00',
+  const macros: Record<string, () => string> = {
+    '@hourly': () => t('suites:schedules.cron.hourly', { min: '00' }),
+    '@daily': () => t('suites:schedules.cron.daily', { time: '00:00' }),
+    '@midnight': () => t('suites:schedules.cron.daily', { time: '00:00' }),
+    '@weekly': () => daysAt(0, '00:00'),
+    '@monthly': () => t('suites:schedules.cron.monthly'),
+    '@yearly': () => t('suites:schedules.cron.yearly'),
+    '@annually': () => t('suites:schedules.cron.yearly'),
   };
-  return macros[c.toLowerCase()] ?? `Cron ${c}`;
+  const macro = macros[c.toLowerCase()];
+  return macro ? macro() : t('suites:schedules.cron.custom', { expr: c });
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_KEYS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'] as const;
 
-/** "2026-11-12T03:00" -> "12 Nov 2026, 03:00". */
+/** "2026-11-12T03:00" -> "12 Nov 2026, 03:00" (month name in the current language). */
 export function fmtAt(at: string | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(at ?? '');
   if (!m) return at ?? '';
-  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? m[2]} ${m[1]}, ${m[4]}:${m[5]}`;
+  const key = MONTH_KEYS[Number(m[2]) - 1];
+  return t('suites:schedules.cron.at', {
+    day: Number(m[3]),
+    month: key ? t(`suites:schedules.month.${key}`) : m[2],
+    year: m[1],
+    time: `${m[4]}:${m[5]}`,
+  });
 }
 
 /** e.g. "Weekdays at 03:00 Europe/Istanbul", "Once · 12 Nov 2026, 03:00 UTC". */
 export function describeWhen(s: { kind: ScheduleKind; at?: string; cron?: string; timezone: string }): string {
   const tz = s.timezone || 'UTC';
-  if (s.kind === 'once') return `Once · ${fmtAt(s.at)} ${tz}`;
+  if (s.kind === 'once') return t('suites:schedules.cron.once', { at: fmtAt(s.at), tz });
   return `${describeCron(s.cron ?? '')} ${tz}`;
 }
 
@@ -172,7 +194,7 @@ export function fmtInZone(iso: string | undefined, tz: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
   try {
-    return new Intl.DateTimeFormat('en-GB', {
+    return new Intl.DateTimeFormat(dateLocale(), {
       timeZone: tz || 'UTC',
       weekday: 'short',
       day: 'numeric',
@@ -191,28 +213,64 @@ export function fmtInZone(iso: string | undefined, tz: string): string {
 /** "in 3h 12m", "in 45s", "5m ago", "now". */
 export function fmtRelative(iso: string | undefined, now: number): string {
   if (!iso) return '—';
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return '—';
-  const diff = Math.round((t - now) / 1000);
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return '—';
+  const diff = Math.round((at - now) / 1000);
   const a = Math.abs(diff);
-  if (a < 5) return 'now';
+  if (a < 5) return t('suites:schedules.relative.now');
+  const unit = (key: 's' | 'm' | 'h' | 'd', n: number): string => {
+    switch (key) {
+      case 's':
+        return t('suites:schedules.relative.s', { n });
+      case 'm':
+        return t('suites:schedules.relative.m', { n });
+      case 'h':
+        return t('suites:schedules.relative.h', { n });
+      default:
+        return t('suites:schedules.relative.d', { n });
+    }
+  };
   let txt: string;
-  if (a < 60) txt = `${a}s`;
-  else if (a < 3600) txt = `${Math.floor(a / 60)}m`;
+  if (a < 60) txt = unit('s', a);
+  else if (a < 3600) txt = unit('m', Math.floor(a / 60));
   else if (a < 86400) {
     const m = Math.floor((a % 3600) / 60);
-    txt = `${Math.floor(a / 3600)}h${m ? ` ${m}m` : ''}`;
+    txt = [unit('h', Math.floor(a / 3600)), ...(m ? [unit('m', m)] : [])].join(' ');
   } else {
     const h = Math.floor((a % 86400) / 3600);
-    txt = `${Math.floor(a / 86400)}d${h ? ` ${h}h` : ''}`;
+    txt = [unit('d', Math.floor(a / 86400)), ...(h ? [unit('h', h)] : [])].join(' ');
   }
-  return diff > 0 ? `in ${txt}` : `${txt} ago`;
+  return diff > 0 ? t('suites:schedules.relative.in', { text: txt }) : t('suites:schedules.relative.ago', { text: txt });
 }
 
 // ---------- load override form ----------
 
 export type LoadMode = 'keep' | 'scale' | 'profile';
 export type LoadUnit = 'users' | 'rate';
+
+/**
+ * UI labels of the load override modes (the API values stay keep / scale /
+ * profile). Getters, so the text follows the current language.
+ */
+export const LOAD_MODE_LABEL: Record<LoadMode, string> = {
+  get keep() {
+    return t('suites:schedules.loadMode.keep');
+  },
+  get scale() {
+    return t('suites:schedules.loadMode.scale');
+  },
+  get profile() {
+    return t('suites:schedules.loadMode.profile');
+  },
+};
+
+/** The load modes in display order. */
+export const LOAD_MODES: { id: LoadMode; readonly label: string }[] = (['keep', 'scale', 'profile'] as const).map((id) => ({
+  id,
+  get label() {
+    return LOAD_MODE_LABEL[id];
+  },
+}));
 
 export interface LoadForm {
   mode: LoadMode;
@@ -243,7 +301,7 @@ export function defaultLoadForm(model: LoadModel, peak: number): LoadForm {
 
 export function loadFormFromOverride(l: LoadOverride | undefined, model: LoadModel, peak: number): LoadForm {
   const f = defaultLoadForm(model, peak);
-  if (!l) return f;
+  if (!l || l.mode === 'stress') return f; // stress is only for single runs; it has its own form (lib/stress.ts)
   f.mode = l.mode;
   f.unit = l.users ? 'users' : 'rate';
   f.target = String(l.users || l.rate || '');
@@ -265,14 +323,11 @@ export function buildLoadOverride(f: LoadForm, model: LoadModel): { load?: LoadO
   const key = f.unit === 'users' ? 'load.users' : 'load.rate';
   const n = Number(f.target);
   if (!f.target.trim() || !Number.isInteger(n) || n < 1) {
-    errors[key] =
-      f.unit === 'users' ? 'Enter a whole number of virtual users (>= 1)' : 'Enter a whole number of iterations per second (>= 1)';
+    errors[key] = f.unit === 'users' ? t('suites:schedules.errors.usersWhole') : t('suites:schedules.errors.rateWhole');
   }
   if (f.mode === 'scale' && f.unit !== unitForModel(model)) {
     errors[key] =
-      model === 'closed'
-        ? 'This scenario uses virtual users (closed model); scale it with users or use Ramp & hold'
-        : 'This scenario uses an arrival rate (open model); scale it with it/s or use Ramp & hold';
+      model === 'closed' ? t('suites:schedules.errors.scaleClosed') : t('suites:schedules.errors.scaleOpen');
   }
   const load: LoadOverride = { mode: f.mode };
   if (f.unit === 'users') load.users = n;
@@ -281,9 +336,9 @@ export function buildLoadOverride(f: LoadForm, model: LoadModel): { load?: LoadO
     const up = parseDuration(f.rampUp || '0s');
     const hold = parseDuration(f.hold);
     const down = parseDuration(f.rampDown || '0s');
-    if (!Number.isFinite(up) || up < 0) errors['load.ramp_up_ms'] = 'Use a duration like 30s or 2m';
-    if (!Number.isFinite(hold) || hold < 1) errors['load.hold_ms'] = 'Hold for at least 1s (e.g. 10m)';
-    if (!Number.isFinite(down) || down < 0) errors['load.ramp_down_ms'] = 'Use a duration like 30s or 0s';
+    if (!Number.isFinite(up) || up < 0) errors['load.ramp_up_ms'] = t('suites:schedules.errors.rampUp');
+    if (!Number.isFinite(hold) || hold < 1) errors['load.hold_ms'] = t('suites:schedules.errors.hold');
+    if (!Number.isFinite(down) || down < 0) errors['load.ramp_down_ms'] = t('suites:schedules.errors.rampDown');
     load.ramp_up_ms = Math.round(up * 1000);
     load.hold_ms = Math.round(hold * 1000);
     load.ramp_down_ms = Math.round(down * 1000);
@@ -353,7 +408,7 @@ export function fieldErrors(details: string[]): Record<string, string[]> {
   for (const d of details) {
     const m = /^([a-z_][a-z0-9_.[\]]*): (.+)$/.exec(d);
     const key = m ? m[1] : '';
-    const msg = m ? m[2] : d;
+    const msg = trServer(m ? m[2] : d);
     (out[key] ??= []).push(msg);
   }
   return out;
@@ -384,13 +439,16 @@ export function statusTone(s: ScheduleStatus | undefined): string {
   }
 }
 
-/** Short description of a load override ("Scenario load" when none). */
+/** Short description of a load override (the "Saved load" label when none). */
 export function describeLoad(l: LoadOverride | undefined): string {
-  if (!l) return 'Scenario load';
-  const peak = l.users ? `${l.users} VUs` : `${l.rate ?? 0} it/s`;
-  if (l.mode === 'scale') return `Peak ${peak} (scaled)`;
-  const parts = [`ramp ${fmtGoDuration(effectiveRampUpMs(l.ramp_up_ms))}`, `hold ${fmtGoDuration(l.hold_ms)}`];
-  if (l.ramp_down_ms) parts.push(`down ${fmtGoDuration(l.ramp_down_ms)}`);
+  if (!l) return LOAD_MODE_LABEL.keep;
+  const peak = l.users ? t('suites:schedules.load.users', { n: l.users }) : t('suites:schedules.load.rate', { n: l.rate ?? 0 });
+  if (l.mode === 'scale') return t('suites:schedules.load.scaled', { peak });
+  const parts: string[] = [
+    t('suites:schedules.load.ramp', { d: fmtGoDuration(effectiveRampUpMs(l.ramp_up_ms)) }),
+    t('suites:schedules.load.hold', { d: fmtGoDuration(l.hold_ms) }),
+  ];
+  if (l.ramp_down_ms) parts.push(t('suites:schedules.load.down', { d: fmtGoDuration(l.ramp_down_ms) }));
   return `${peak} · ${parts.join(', ')}`;
 }
 
@@ -410,13 +468,15 @@ export function targetFields(target: ScheduleTarget, testId: string, suiteId: st
 
 /** Load column of the schedules table: suites carry per-item load. */
 export function describeScheduleLoad(s: Pick<Schedule, 'suite_id' | 'load'>): string {
-  return s.suite_id ? 'Per test in the suite' : describeLoad(s.load);
+  return s.suite_id ? t('suites:schedules.load.perTest') : describeLoad(s.load);
 }
 
 /** Link to what a schedule's last "started" result points at (a run or a suite run). */
 export function lastRunLink(s: Pick<Schedule, 'suite_id' | 'last_run_id' | 'last_status'>): { to: string; label: string } | null {
   if (!s.last_run_id || s.last_status !== 'started') return null;
-  return s.suite_id ? { to: `/suite-runs/${s.last_run_id}`, label: 'view suite run' } : { to: `/runs/${s.last_run_id}`, label: 'view run' };
+  return s.suite_id
+    ? { to: `/suite-runs/${s.last_run_id}`, label: t('suites:schedules.load.viewSuiteRun') }
+    : { to: `/runs/${s.last_run_id}`, label: t('suites:schedules.load.viewRun') };
 }
 
 /** Where run-now leads: the run page, or the suite run page for `{suite_run}`. */

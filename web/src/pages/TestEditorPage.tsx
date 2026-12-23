@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Trans, useTranslation } from 'react-i18next';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import type { FileInfo, Test, TryFix, TryResult, ValidateResult } from '../api/types';
 import { ProfileChart } from '../components/charts';
@@ -10,8 +11,9 @@ import { ScenarioFormView } from '../components/ScenarioFormView';
 import { TryPanel } from '../components/TryPanel';
 import { ErrorAlert, Icon, Loading } from '../components/ui';
 import { YamlEditor } from '../components/YamlEditor';
+import { trServer } from '../i18n/server.ts';
 import { fmtBytes, fmtSeconds } from '../lib/format';
-import { useDebounced } from '../lib/hooks';
+import { useAsync, useDebounced } from '../lib/hooks';
 import { defaultQuick, formToQuick, quickToForm, type QuickForm } from '../lib/quick';
 import { applyFix } from '../lib/trial';
 import {
@@ -55,6 +57,7 @@ function errorLines(msgs: string[]): number[] {
 }
 
 export function TestEditorPage() {
+  const { t } = useTranslation(['tests', 'common']);
   const { id } = useParams<{ id: string }>();
   const nav = useNavigate();
   const [params] = useSearchParams();
@@ -86,6 +89,10 @@ export function TestEditorPage() {
   const [tryRes, setTryRes] = useState<TryResult | null>(null);
   const [tryErr, setTryErr] = useState<unknown>(null);
   const [tryYaml, setTryYaml] = useState<string | null>(null);
+  // The environment of the test request: the default one until another is picked.
+  const envCfg = useAsync(() => api.getEnvironments(), []);
+  const [tryEnvPick, setTryEnvPick] = useState('');
+  const tryEnv = tryEnvPick || envCfg.data?.default || '';
 
   // ----- load -----
   useEffect(() => {
@@ -108,12 +115,12 @@ export function TestEditorPage() {
     let alive = true;
     api
       .getTest(id)
-      .then((t) => {
+      .then((loaded) => {
         if (!alive) return;
-        setTest(t);
-        setYaml(t.yaml);
-        setSavedYaml(t.yaml);
-        const p = yamlToForm(t.yaml);
+        setTest(loaded);
+        setYaml(loaded.yaml);
+        setSavedYaml(loaded.yaml);
+        const p = yamlToForm(loaded.yaml);
         setForm(p.form);
         setParseErr(p.error);
         // Quick when representable, unless the user last chose Advanced for this test.
@@ -174,9 +181,9 @@ export function TestEditorPage() {
 
   /** Why the current scenario cannot be shown in Quick mode ([] when it can). */
   const quickReasons = useMemo(() => {
-    if (parseErr || !form) return ['The YAML cannot be parsed'];
+    if (parseErr || !form) return [t('editor.yamlCannotParse')];
     return formToQuick(form).reasons;
-  }, [form, parseErr]);
+  }, [form, parseErr, t]);
 
   const switchMode = (m: Mode) => {
     if (m === mode) return;
@@ -227,23 +234,30 @@ export function TestEditorPage() {
     return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
 
-  const name = (form?.name ?? test?.name ?? '').trim() || 'untitled';
+  const rawName = (form?.name ?? test?.name ?? '').trim();
+  // `name` is what gets saved; the UI shows a translated placeholder for an empty one.
+  const name = rawName || 'untitled';
+  const shownName = rawName || t('editor.untitled');
+  const needsSave = isNew || dirty;
+  const cannotSave = !!parseErr || validation?.valid === false;
 
-  const save = async () => {
+  /** Saves the test. With `thenRun`, the run dialog opens once it is saved. */
+  const save = async (thenRun = false) => {
     setSaving(true);
     setSaveErr(null);
     try {
       if (isNew) {
-        const t = await api.createTest(name, yaml);
-        storeMode(t.id, mode);
+        const created = await api.createTest(name, yaml);
+        storeMode(created.id, mode);
         setSavedYaml(yaml);
-        setToast('Test created');
-        nav(`/tests/${t.id}`, { replace: true });
+        setToast(t('editor.created'));
+        nav(`/tests/${created.id}`, { replace: true, state: thenRun ? { runAfterSave: true } : undefined });
       } else {
-        const t = await api.updateTest(id, name, yaml);
-        setTest(t);
+        const updated = await api.updateTest(id, name, yaml);
+        setTest(updated);
         setSavedYaml(yaml);
-        setToast('Saved');
+        setToast(t('editor.saved'));
+        if (thenRun) setRunOpen(true);
       }
     } catch (e) {
       setSaveErr(e);
@@ -252,6 +266,15 @@ export function TestEditorPage() {
     }
   };
 
+  // "Save & run" on a new test navigates to its page first; open the run dialog there.
+  const loc = useLocation();
+  const runAfterSave = (loc.state as { runAfterSave?: boolean } | null)?.runAfterSave === true;
+  useEffect(() => {
+    if (!runAfterSave || !test) return;
+    setRunOpen(true);
+    nav(loc.pathname + loc.search, { replace: true, state: null });
+  }, [runAfterSave, test]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Ctrl/Cmd+S
   const saveRef = useRef(save);
   saveRef.current = save;
@@ -259,20 +282,20 @@ export function TestEditorPage() {
     const h = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void saveRef.current();
+        void saveRef.current(false);
       }
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
   }, []);
 
-  const sendTry = async () => {
+  const sendTry = async (envName: string = tryEnv) => {
     setTryOpen(true);
     setTryBusy(true);
     setTryErr(null);
     const sent = yaml;
     try {
-      const r = await api.tryRequest(sent, isNew ? undefined : id);
+      const r = await api.tryRequest(sent, isNew ? undefined : id, envName || undefined);
       setTryRes(r);
       setTryYaml(sent);
     } catch (e) {
@@ -296,7 +319,7 @@ export function TestEditorPage() {
       const q = formToQuick(next).quick;
       if (q) setQuick(q);
     }
-    setToast(`Applied: ${fix.label}`);
+    setToast(t('editor.fixApplied', { label: trServer(fix.label) }));
     return true;
   };
 
@@ -310,9 +333,9 @@ export function TestEditorPage() {
     return (
       <>
         <div className="breadcrumb">
-          <Link to="/">Tests</Link> /
+          <Link to="/tests">{t('list.title')}</Link> /
         </div>
-        <ErrorAlert error={loadErr} title="Could not load test" />
+        <ErrorAlert error={loadErr} title={t('editor.loadFailed')} />
       </>
     );
   }
@@ -326,56 +349,62 @@ export function TestEditorPage() {
       <div className="page-head">
         <div style={{ minWidth: 0 }}>
           <div className="breadcrumb">
-            <Link to="/">Tests</Link> / {isNew ? 'new' : name}
+            <Link to="/tests">{t('list.title')}</Link> / {isNew ? t('editor.breadcrumbNew') : shownName}
           </div>
           <h1 className="row" style={{ gap: 10 }}>
-            {isNew ? (mode === 'quick' ? 'New quick test' : 'New test') : name}
-            {dirty && !isNew && <span className="badge warn plain">unsaved</span>}
+            {isNew ? (mode === 'quick' ? t('editor.newQuickTest') : t('editor.newTest')) : shownName}
+            {dirty && !isNew && <span className="badge warn plain">{t('editor.unsaved')}</span>}
           </h1>
         </div>
         <span className="spacer" />
         <ModeSwitch mode={mode} onChange={switchMode} quickReasons={quickReasons} />
         {!isNew && (
           <Link className="btn ghost" to={`/runs?test=${id}`}>
-            History
+            {t('editor.history')}
           </Link>
         )}
         <button
           className="btn"
-          onClick={sendTry}
+          onClick={() => void sendTry()}
           disabled={tryBusy || !!parseErr || validation?.valid === false}
           title={
             parseErr || validation?.valid === false
-              ? 'Fix the validation problems first'
-              : 'Send one iteration of the current (unsaved) scenario and explain failures'
+              ? t('editor.fixValidationFirst')
+              : t('editor.tryTitle')
           }
         >
-          {tryBusy ? <span className="spinner" /> : <Icon name="external" size={12} />} Test request
+          {tryBusy ? <span className="spinner" /> : <Icon name="external" size={12} />} {t('editor.tryButton')}
         </button>
         <button
           className="btn"
-          disabled={isNew || dirty}
-          title={isNew || dirty ? 'Save changes before running' : 'Start a run'}
-          onClick={() => setRunOpen(true)}
+          disabled={saving || (needsSave && cannotSave)}
+          title={
+            needsSave
+              ? cannotSave
+                ? t('editor.fixValidationFirst')
+                : t('editor.saveThenRunTitle')
+              : t('editor.startRunTitle')
+          }
+          onClick={() => (needsSave ? void save(true) : setRunOpen(true))}
         >
-          <Icon name="play" size={11} /> Run
+          <Icon name="play" size={11} /> {needsSave ? t('editor.saveAndRun') : t('common:actions.run')}
         </button>
         <button
           className="btn"
           disabled={isNew || dirty}
-          title={isNew || dirty ? 'Save changes before scheduling' : 'Plan runs of this test'}
+          title={isNew || dirty ? t('editor.saveBeforeSchedule') : t('editor.scheduleTitle')}
           onClick={() => setSchedOpen(true)}
         >
-          <Icon name="calendar" size={13} /> Schedule
+          <Icon name="calendar" size={13} /> {t('list.schedule')}
         </button>
-        <button className="btn primary" onClick={save} disabled={saving || (!dirty && !isNew)}>
-          {saving ? 'Saving…' : isNew ? 'Create test' : 'Save'}
+        <button className="btn primary" onClick={() => void save()} disabled={saving || (!dirty && !isNew)}>
+          {saving ? t('common:actions.saving') : isNew ? t('editor.createTest') : t('common:actions.save')}
         </button>
       </div>
 
       {saveErr ? (
         <div style={{ marginBottom: 12 }}>
-          <ErrorAlert error={saveErr} title="Save failed" />
+          <ErrorAlert error={saveErr} title={t('editor.saveFailed')} />
         </div>
       ) : null}
 
@@ -383,7 +412,7 @@ export function TestEditorPage() {
         <div style={{ minWidth: 0 }}>
           <div className="tabs" style={{ marginBottom: 12 }}>
             <button className={tab === 'form' ? 'on' : ''} onClick={() => setTab('form')}>
-              {mode === 'quick' ? 'Quick form' : 'Form'}
+              {mode === 'quick' ? t('editor.tabQuickForm') : t('editor.tabForm')}
             </button>
             <button className={tab === 'yaml' ? 'on' : ''} onClick={() => setTab('yaml')}>
               YAML
@@ -392,12 +421,12 @@ export function TestEditorPage() {
           {tab === 'form' ? (
             parseErr || !form ? (
               <div className="alert warn">
-                <div className="alert-title">The YAML cannot be parsed, so the form is unavailable.</div>
+                <div className="alert-title">{t('editor.parseFailedTitle')}</div>
                 <div className="mono" style={{ marginTop: 6, whiteSpace: 'pre-wrap', fontSize: 12 }}>
                   {parseErr}
                 </div>
                 <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setTab('yaml')}>
-                  Fix in YAML editor
+                  {t('editor.fixInYaml')}
                 </button>
               </div>
             ) : mode === 'quick' ? (
@@ -412,14 +441,14 @@ export function TestEditorPage() {
                 />
               ) : (
                 <div className="alert warn">
-                  <div className="alert-title">This scenario no longer fits Quick mode.</div>
+                  <div className="alert-title">{t('editor.noLongerQuick')}</div>
                   <ul>
                     {quickReasons.map((r) => (
                       <li key={r}>{r}</li>
                     ))}
                   </ul>
                   <button className="btn sm" style={{ marginTop: 8 }} onClick={() => switchMode('advanced')}>
-                    Continue in Advanced
+                    {t('editor.continueAdvanced')}
                   </button>
                 </div>
               )
@@ -429,9 +458,7 @@ export function TestEditorPage() {
           ) : (
             <div className="stack" style={{ gap: 8 }}>
               <YamlEditor value={yaml} onChange={onYamlChange} errorLines={lines} />
-              <div className="hint">
-                Edits here update the form. Editing in the form regenerates the YAML (comments are not preserved).
-              </div>
+              <div className="hint">{t('editor.yamlHint')}</div>
             </div>
           )}
         </div>
@@ -439,15 +466,15 @@ export function TestEditorPage() {
         <aside className="editor-side">
           <div className="card">
             <div className="card-head">
-              <h2>Validation</h2>
+              <h2>{t('editor.validation')}</h2>
               <span className="spacer" />
               {validating && <span className="spinner" />}
             </div>
             <div className="card-body stack" style={{ gap: 8 }}>
               {validateErr ? (
-                <ErrorAlert error={validateErr} title="Validation unavailable" />
+                <ErrorAlert error={validateErr} title={t('editor.validationUnavailable')} />
               ) : !validation ? (
-                <span className="muted">Validating…</span>
+                <span className="muted">{t('editor.validating')}</span>
               ) : validation.valid ? (
                 <>
                 <div className="validation-summary">
@@ -455,11 +482,11 @@ export function TestEditorPage() {
                     <Icon name="check" size={14} />
                   </span>
                   <span>
-                    <strong>Valid</strong>
+                    <strong>{t('editor.valid')}</strong>
                     <span className="muted">
                       {' · '}
-                      {validation.model ?? '—'} · {fmtSeconds(validation.duration_s)} · {validation.steps ?? 0} step
-                      {validation.steps === 1 ? '' : 's'}
+                      {validation.model ?? '—'} · {fmtSeconds(validation.duration_s)} ·{' '}
+                      {t('editor.steps', { count: validation.steps ?? 0 })}
                     </span>
                   </span>
                 </div>
@@ -470,12 +497,12 @@ export function TestEditorPage() {
                         <Icon name="alert" size={14} />
                       </span>
                       <strong>
-                        {validation.warnings!.length} warning{validation.warnings!.length === 1 ? '' : 's'}
+                        {t('editor.warnings', { count: validation.warnings!.length })}
                       </strong>
                     </div>
                     <ul className="err-list warn-list">
                       {validation.warnings!.map((w, i) => (
-                        <li key={i}>{w}</li>
+                        <li key={i}>{trServer(w)}</li>
                       ))}
                     </ul>
                   </>
@@ -488,12 +515,12 @@ export function TestEditorPage() {
                       <Icon name="alert" size={14} />
                     </span>
                     <strong>
-                      {validation.errors?.length ?? 0} problem{validation.errors?.length === 1 ? '' : 's'}
+                      {t('editor.problems', { count: validation.errors?.length ?? 0 })}
                     </strong>
                   </div>
                   <ul className="err-list">
                     {(validation.errors ?? []).map((e, i) => (
-                      <li key={i}>{e}</li>
+                      <li key={i}>{trServer(e)}</li>
                     ))}
                   </ul>
                 </>
@@ -504,11 +531,11 @@ export function TestEditorPage() {
           {mode === 'advanced' && (
           <div className="card">
             <div className="card-head">
-              <h2>Load profile</h2>
+              <h2>{t('editor.loadProfile')}</h2>
               <span className="spacer" />
               {profile && (
                 <span className="muted num">
-                  peak {profile.peak} {unit} · {fmtSeconds(profile.total)}
+                  {t('editor.peak', { peak: profile.peak, unit, time: fmtSeconds(profile.total) })}
                 </span>
               )}
             </div>
@@ -536,8 +563,14 @@ export function TestEditorPage() {
           error={tryErr}
           stale={tryRes !== null && tryYaml !== yaml}
           onClose={() => setTryOpen(false)}
-          onRerun={sendTry}
+          onRerun={() => void sendTry()}
           onApply={applyTryFix}
+          environments={envCfg.data}
+          env={tryEnv}
+          onEnv={(name) => {
+            setTryEnvPick(name);
+            void sendTry(name);
+          }}
         />
       )}
       {runOpen && test && <RunStartDialog test={{ ...test, yaml }} onClose={() => setRunOpen(false)} />}
@@ -571,14 +604,15 @@ function FilesPanel({
   onChanged: (f: FileInfo[]) => void;
   onToast: (s: string) => void;
 }) {
+  const { t } = useTranslation(['tests', 'common']);
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<unknown>(null);
 
   const refresh = async () => {
     if (!testId) return;
-    const t = await api.getTest(testId);
-    onChanged(t.files ?? []);
+    const fresh = await api.getTest(testId);
+    onChanged(fresh.files ?? []);
   };
 
   const upload = async (f: File) => {
@@ -588,7 +622,7 @@ function FilesPanel({
     try {
       await api.uploadFile(testId, f.name, f);
       await refresh();
-      onToast(`Uploaded ${f.name}`);
+      onToast(t('editor.uploaded', { name: f.name }));
     } catch (e) {
       setErr(e);
     } finally {
@@ -598,7 +632,7 @@ function FilesPanel({
   };
 
   const remove = async (name: string) => {
-    if (!testId || !window.confirm(`Delete ${name}?`)) return;
+    if (!testId || !window.confirm(t('editor.deleteFileConfirm', { name }))) return;
     setBusy(name);
     setErr(null);
     try {
@@ -614,7 +648,7 @@ function FilesPanel({
   return (
     <div className={`card ${flash ? 'flash' : ''}`} id="data-files">
       <div className="card-head">
-        <h2>Data files</h2>
+        <h2>{t('editor.dataFiles')}</h2>
         <span className="spacer" />
         <input
           ref={input}
@@ -629,20 +663,20 @@ function FilesPanel({
         <button
           className="btn sm"
           disabled={!testId || busy !== null}
-          title={testId ? 'Upload CSV' : 'Save the test first'}
+          title={testId ? t('editor.uploadCsv') : t('editor.saveTestFirst')}
           onClick={() => input.current?.click()}
         >
-          <Icon name="upload" size={13} /> Upload CSV
+          <Icon name="upload" size={13} /> {t('editor.uploadCsv')}
         </button>
       </div>
       <div className="card-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
         {!testId ? (
           <div className="hint" style={{ padding: '6px 0' }}>
-            Create the test first, then attach CSV files here.
+            {t('editor.createFirst')}
           </div>
         ) : files.length === 0 ? (
           <div className="hint" style={{ padding: '6px 0' }}>
-            No files attached.
+            {t('editor.noFiles')}
           </div>
         ) : (
           files.map((f) => (
@@ -651,14 +685,14 @@ function FilesPanel({
               <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {f.name}
               </span>
-              {referenced === f.name && <span className="badge info plain">in use</span>}
+              {referenced === f.name && <span className="badge info plain">{t('editor.inUse')}</span>}
               <span className="grow" />
               <span className="muted num">{fmtBytes(f.size)}</span>
               <button
                 className="btn ghost icon sm danger"
                 onClick={() => remove(f.name)}
                 disabled={busy !== null}
-                aria-label={`Delete ${f.name}`}
+                aria-label={t('list.deleteAria', { name: f.name })}
               >
                 <Icon name="trash" size={13} />
               </button>
@@ -667,11 +701,15 @@ function FilesPanel({
         )}
         {referenced && testId && !files.some((f) => f.name === referenced) && (
           <div className="alert warn" style={{ marginTop: 6 }}>
-            <span className="mono">{referenced}</span> is referenced by <code>data.file</code> but not uploaded — runs
-            will fail to start.
+            <Trans
+              t={t}
+              i18nKey="editor.notUploaded"
+              values={{ name: referenced }}
+              components={{ mono: <span className="mono" />, code: <code /> }}
+            />
           </div>
         )}
-        {busy && <div className="hint">Working on {busy}…</div>}
+        {busy && <div className="hint">{t('editor.workingOn', { name: busy })}</div>}
         {err ? <ErrorAlert error={err} /> : null}
       </div>
     </div>
@@ -688,13 +726,14 @@ function ModeSwitch({
   onChange: (m: Mode) => void;
   quickReasons: string[];
 }) {
+  const { t } = useTranslation(['tests', 'common']);
   const blocked = mode !== 'quick' && quickReasons.length > 0;
   return (
     <div className="mode-switch">
       <span className="label" style={{ margin: 0 }}>
-        Editor
+        {t('editor.editor')}
       </span>
-      <div className="segmented" role="radiogroup" aria-label="Editor mode">
+      <div className="segmented" role="radiogroup" aria-label={t('editor.editorMode')}>
         <span className={`tip-wrap ${blocked ? 'blocked' : ''}`} tabIndex={blocked ? 0 : undefined}>
           <button
             role="radio"
@@ -704,17 +743,17 @@ function ModeSwitch({
             aria-describedby={blocked ? 'quick-blocked' : undefined}
             onClick={() => onChange('quick')}
           >
-            Quick
+            {t('editor.modeQuick')}
           </button>
           {blocked && (
             <span className="tip" role="tooltip" id="quick-blocked">
-              <strong>Quick mode is unavailable for this scenario</strong>
+              <strong>{t('editor.quickUnavailable')}</strong>
               <ul>
                 {quickReasons.map((r) => (
                   <li key={r}>{r}</li>
                 ))}
               </ul>
-              <span className="tip-foot">Quick mode edits one HTTP request with a ramp-up / hold profile.</span>
+              <span className="tip-foot">{t('editor.quickFoot')}</span>
             </span>
           )}
         </span>
@@ -724,7 +763,7 @@ function ModeSwitch({
           className={mode === 'advanced' ? 'on' : ''}
           onClick={() => onChange('advanced')}
         >
-          Advanced
+          {t('editor.modeAdvanced')}
         </button>
       </div>
     </div>

@@ -1,15 +1,22 @@
 import { useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { api, errorText } from '../api/client';
 import type { NotificationChannel } from '../api/types';
 import { NotificationDialog } from '../components/NotificationDialog';
-import { ConfirmDialog, ErrorAlert, Icon, Loading } from '../components/ui';
+import { ConfirmDialog, EmptyState, ErrorAlert, Icon, Loading } from '../components/ui';
+import { trServer } from '../i18n/server.ts';
 import { useAsync } from '../lib/hooks';
 import { KIND_LABEL, describeEvents, toggleRequest } from '../lib/notifications';
 
 /** Outcome of the last "Send test" click per channel. */
 type TestState = { busy: true } | { busy: false; ok: boolean; message: string };
 
-export function NotificationsPage() {
+/**
+ * Notification channels. `embedded` renders it as a Settings tab: no page
+ * title, just the description and the "New channel" button.
+ */
+export function NotificationsPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const { t } = useTranslation(['settings', 'common']);
   const channels = useAsync(() => api.listNotifications(), []);
   const [editing, setEditing] = useState<NotificationChannel | 'new' | null>(null);
   const [deleting, setDeleting] = useState<NotificationChannel | null>(null);
@@ -35,17 +42,17 @@ export function NotificationsPage() {
   };
 
   const sendTest = async (c: NotificationChannel) => {
-    setTests((t) => ({ ...t, [c.id]: { busy: true } }));
+    setTests((prev) => ({ ...prev, [c.id]: { busy: true } }));
     let state: TestState;
     try {
       const r = await api.testNotification(c.id);
       state = r.ok
-        ? { busy: false, ok: true, message: 'Test message sent' }
-        : { busy: false, ok: false, message: r.error || 'Delivery failed' };
+        ? { busy: false, ok: true, message: t('settings:notifications.testSent') }
+        : { busy: false, ok: false, message: r.error ? trServer(r.error) : t('settings:notifications.deliveryFailed') };
     } catch (e) {
       state = { busy: false, ok: false, message: errorText(e).message };
     }
-    setTests((t) => ({ ...t, [c.id]: state }));
+    setTests((prev) => ({ ...prev, [c.id]: state }));
   };
 
   const doDelete = async () => {
@@ -67,60 +74,68 @@ export function NotificationsPage() {
     <>
       <div className="page-head">
         <div>
-          <h1>Notifications</h1>
-          <div className="page-sub">Post to Slack or a webhook when a run or a suite run finishes</div>
+          {embedded ? null : <h1>{t('settings:notifications.title')}</h1>}
+          <div className="page-sub">{t('settings:notifications.sub')}</div>
         </div>
         <span className="spacer" />
         <button className="btn primary" onClick={() => setEditing('new')}>
-          <Icon name="plus" size={14} /> New channel
+          <Icon name="plus" size={14} /> {t('settings:notifications.newChannel')}
         </button>
       </div>
 
-      {channels.error && !channels.data ? <ErrorAlert error={channels.error} title="Failed to load notification channels" /> : null}
-      <ErrorAlert error={actionErr} title="Could not update the channel" />
+      {channels.error && !channels.data ? <ErrorAlert error={channels.error} title={t('settings:notifications.loadFailed')} /> : null}
+      <ErrorAlert error={actionErr} title={t('settings:notifications.updateFailed')} />
 
       <div className="card">
         {channels.loading && !channels.data ? (
           <Loading />
         ) : list.length === 0 ? (
-          <div className="empty">
-            <strong>No notification channels yet</strong>
-            Get a message in Slack (or any webhook) when a load test finishes or fails.{' '}
+          <EmptyState title={t('settings:notifications.emptyTitle')}>
+            {t('settings:notifications.empty')}{' '}
             <button className="linklike" onClick={() => setEditing('new')}>
-              New channel
+              {t('settings:notifications.newChannel')}
             </button>
-          </div>
+          </EmptyState>
         ) : (
           <div className="table-wrap">
             <table className="t">
               <thead>
                 <tr>
-                  <th>Channel</th>
-                  <th>Events</th>
-                  <th>Only failures</th>
-                  <th>Enabled</th>
+                  <th>{t('settings:notifications.colChannel')}</th>
+                  <th>{t('settings:notifications.colEvents')}</th>
+                  <th>{t('settings:notifications.colOnlyFailures')}</th>
+                  <th>{t('settings:notifications.colEnabled')}</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
                 {list.map((c) => {
-                  const t = tests[c.id];
+                  const test = tests[c.id];
                   return (
                     <tr key={c.id}>
                       <td className="name-cell">
                         {c.name}
                         <div className="sub muted">
-                          {KIND_LABEL[c.kind]} · <code>{c.url_masked}</code>
+                          {KIND_LABEL[c.kind]}
+                          {c.slack_channel ? (
+                            <>
+                              {' '}
+                              · <code>{c.slack_channel}</code>
+                            </>
+                          ) : null}{' '}
+                          · <code>{c.url_masked}</code>
                         </div>
                       </td>
                       <td className="text-2">{describeEvents(c.events)}</td>
-                      <td className="text-2">{c.only_failures ? 'Yes' : 'No'}</td>
+                      <td className="text-2">{c.only_failures ? t('common:misc.yes') : t('common:misc.no')}</td>
                       <td>
                         <button
                           className={`switch ${c.enabled ? 'on' : ''}`}
                           role="switch"
                           aria-checked={c.enabled}
-                          aria-label={`${c.enabled ? 'Disable' : 'Enable'} ${c.name}`}
+                          aria-label={t(c.enabled ? 'settings:notifications.disableAria' : 'settings:notifications.enableAria', {
+                            name: c.name,
+                          })}
                           disabled={busyId === c.id}
                           onClick={() => toggle(c)}
                         >
@@ -128,20 +143,20 @@ export function NotificationsPage() {
                         </button>
                       </td>
                       <td className="actions">
-                        {t && !t.busy && (
-                          <span className={`small-text ${t.ok ? 'good' : 'bad'}`} role="status" style={{ marginRight: 8 }}>
-                            {t.message}
+                        {test && !test.busy && (
+                          <span className={`small-text ${test.ok ? 'good' : 'bad'}`} role="status" style={{ marginRight: 8 }}>
+                            {test.message}
                           </span>
                         )}
                         <button
                           className="btn sm"
                           onClick={() => sendTest(c)}
-                          disabled={t?.busy === true}
-                          title="Send a test message to this channel"
+                          disabled={test?.busy === true}
+                          title={t('settings:notifications.sendTestTitle')}
                         >
-                          {t?.busy ? 'Sending…' : 'Send test'}
+                          {test?.busy ? t('common:actions.sending') : t('settings:notifications.sendTest')}
                         </button>
-                        <button className="btn sm ghost icon" onClick={() => setEditing(c)} title="Edit" aria-label={`Edit ${c.name}`}>
+                        <button className="btn sm ghost icon" onClick={() => setEditing(c)} title={t('common:actions.edit')} aria-label={t('settings:notifications.editAria', { name: c.name })}>
                           <Icon name="edit" size={14} />
                         </button>
                         <button
@@ -150,8 +165,8 @@ export function NotificationsPage() {
                             setDelErr(null);
                             setDeleting(c);
                           }}
-                          title="Delete"
-                          aria-label={`Delete ${c.name}`}
+                          title={t('common:actions.delete')}
+                          aria-label={t('settings:notifications.deleteAria', { name: c.name })}
                         >
                           <Icon name="trash" size={14} />
                         </button>
@@ -165,8 +180,7 @@ export function NotificationsPage() {
         )}
       </div>
       <p className="hint" style={{ marginTop: 10 }}>
-        Webhook URLs are secrets and are only shown masked. Links to runs in messages need the server to be started with{' '}
-        <code>-public-url</code>. Runs started by a suite also send a <b>run finished</b> notification.
+        <Trans t={t} i18nKey="settings:notifications.footnote" components={{ b: <b /> }} />
       </p>
 
       {editing && (
@@ -181,11 +195,14 @@ export function NotificationsPage() {
       )}
       {deleting && (
         <ConfirmDialog
-          title="Delete notification channel?"
+          title={t('settings:notifications.deleteTitle')}
           message={
-            <>
-              <strong>{deleting.name}</strong> will stop receiving notifications.
-            </>
+            <Trans
+              t={t}
+              i18nKey="settings:notifications.deleteMessage"
+              values={{ name: deleting.name }}
+              components={{ strong: <strong /> }}
+            />
           }
           busy={delBusy}
           error={delErr}

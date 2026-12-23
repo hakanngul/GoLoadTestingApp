@@ -1,8 +1,11 @@
 // Package store persists tests, runs and metrics.
 //
 // CONTRACT FILE (interface). Implementations: sqlite.go (default,
-// modernc.org/sqlite, no CGO), postgres.go (pgx) and memory.go (tests and
-// `serve -db memory`).
+// modernc.org/sqlite, no CGO), postgres.go (PostgreSQL, pgx), mssql.go
+// (SQL Server, go-mssqldb) and memory.go (tests and `serve -db memory`).
+// The database is chosen once, at install time (serve -db); data is not
+// moved between stores. Every implementation must pass runStoreSuite
+// (storetest_test.go).
 package store
 
 import (
@@ -119,6 +122,30 @@ type Pruner interface {
 	PruneRuns(ctx context.Context, olderThan time.Time, dryRun bool) ([]PrunedRun, error)
 }
 
+// Store kinds reported by Maintenance.Kind.
+const (
+	KindSQLite    = "sqlite"
+	KindPostgres  = "postgres"
+	KindSQLServer = "sqlserver"
+	KindMemory    = "memory"
+)
+
+// Maintenance is the disk-space side of a store (data cleanup). Every
+// Store in this package implements it; it is a separate interface so test
+// doubles of Store need not.
+type Maintenance interface {
+	// Kind is one of the Kind* constants.
+	Kind() string
+	// DatabaseSize returns the size of the database in bytes. known is
+	// false when the store cannot tell (in-memory stores).
+	DatabaseSize(ctx context.Context) (bytes int64, known bool, err error)
+	// Reclaim gives space freed by large deletes back to the file system
+	// where the store can (SQLite: the reclaim step retention uses). ran
+	// reports whether anything was attempted: PostgreSQL (autovacuum),
+	// SQL Server and the memory store have no such step and return false.
+	Reclaim(ctx context.Context) (ran bool, err error)
+}
+
 // ScheduleResult is the outcome of a schedule occurrence (model.Schedule
 // LastRunAt / LastRunID / LastStatus / LastMessage).
 type ScheduleResult struct {
@@ -197,6 +224,10 @@ type SuiteStore interface {
 	GetSuiteRun(ctx context.Context, id string) (model.SuiteRun, error)
 	// ListSuiteRuns returns suite runs newest started first.
 	ListSuiteRuns(ctx context.Context, f SuiteRunFilter) ([]model.SuiteRun, error)
+	// DeleteSuiteRun removes one suite run (the test runs it started are
+	// kept). Unknown: ErrNotFound. Deleting an active one is the caller's
+	// business to prevent.
+	DeleteSuiteRun(ctx context.Context, id string) error
 }
 
 // NotificationStore is the notification-channel side of a store. Every
@@ -214,4 +245,27 @@ type NotificationStore interface {
 	// and bumps UpdatedAt. Unknown: ErrNotFound.
 	UpdateNotificationChannel(ctx context.Context, c model.NotificationChannel) (model.NotificationChannel, error)
 	DeleteNotificationChannel(ctx context.Context, id string) error
+}
+
+// AuthProfileStore is the auth-profile side of a store
+// (model.AuthProfile). Every Store in this package implements it; it is a
+// separate interface so test doubles of Store need not. Accounts[].Password
+// and SecretVars are secrets: they are stored encrypted when a secret box
+// is set (SecretEncrypter) and returned here in full; the API layer masks
+// them.
+type AuthProfileStore interface {
+	// ListAuthProfiles returns every profile, name order.
+	ListAuthProfiles(ctx context.Context) ([]model.AuthProfile, error)
+	GetAuthProfile(ctx context.Context, id string) (model.AuthProfile, error)
+	// GetAuthProfileByName looks a profile up by its exact name.
+	// Unknown: ErrNotFound.
+	GetAuthProfileByName(ctx context.Context, name string) (model.AuthProfile, error)
+	// CreateAuthProfile stores p with a fresh ID and timestamps.
+	// Duplicate name: ErrConflict.
+	CreateAuthProfile(ctx context.Context, p model.AuthProfile) (model.AuthProfile, error)
+	// UpdateAuthProfile replaces everything but ID and CreatedAt and
+	// bumps UpdatedAt. Unknown: ErrNotFound; duplicate name: ErrConflict.
+	UpdateAuthProfile(ctx context.Context, p model.AuthProfile) (model.AuthProfile, error)
+	// DeleteAuthProfile removes a profile. Unknown: ErrNotFound.
+	DeleteAuthProfile(ctx context.Context, id string) error
 }

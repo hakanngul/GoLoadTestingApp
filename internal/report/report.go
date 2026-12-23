@@ -37,6 +37,9 @@ type Reporter struct {
 
 	mu    sync.Mutex
 	cache map[cacheKey]aggregate
+
+	// capacity caches per-run details of the capacity report.
+	capacity capacityCache
 }
 
 type cacheKey struct {
@@ -67,6 +70,9 @@ func (r *Reporter) Forget(runID string) {
 			delete(r.cache, k)
 		}
 	}
+	r.capacity.mu.Lock()
+	delete(r.capacity.m, runID)
+	r.capacity.mu.Unlock()
 }
 
 // BuildRunReport is RunReport without caching.
@@ -316,7 +322,7 @@ func (r *Reporter) Trend(ctx context.Context, testID string, w WindowSpec, limit
 // Overview builds the reporting dashboard for runs started in the last
 // days days before now. Per test it shows the latest run, the pass rate
 // over the period and, when the test has a baseline, the newest finished
-// run of the period compared with it over the steady window (default
+// run of the period compared with it over the whole run (default
 // tolerance, without by_step). Tests are ordered by latest run, newest
 // first; tests that never ran come last, by name.
 func (r *Reporter) Overview(ctx context.Context, days int, now time.Time) (model.Overview, error) {
@@ -428,8 +434,8 @@ func (r *Reporter) Overview(ctx context.Context, days int, now time.Time) (model
 	return ov, nil
 }
 
-// baselineComparison compares cand with the baseline run over the steady
-// window, without by_step. A missing baseline yields nil, nil.
+// baselineComparison compares cand with the baseline run over the whole
+// run (Default window), without by_step. A missing baseline yields nil, nil.
 func (r *Reporter) baselineComparison(ctx context.Context, baselineID string, cand model.Run) (*model.Comparison, error) {
 	base, err := r.st.GetRun(ctx, baselineID)
 	if err != nil {
@@ -438,11 +444,11 @@ func (r *Reporter) baselineComparison(ctx context.Context, baselineID string, ca
 		}
 		return nil, err
 	}
-	ba, err := r.aggregate(ctx, base, Steady)
+	ba, err := r.aggregate(ctx, base, Default)
 	if err != nil {
 		return nil, err
 	}
-	ca, err := r.aggregate(ctx, cand, Steady)
+	ca, err := r.aggregate(ctx, cand, Default)
 	if err != nil {
 		return nil, err
 	}

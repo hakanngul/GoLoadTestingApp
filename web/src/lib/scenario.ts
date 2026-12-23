@@ -1,6 +1,7 @@
 // Form model for the YAML scenario format (internal/scenario/types.go) and
 // conversion in both directions using the `yaml` package.
 import { parse, stringify } from 'yaml';
+import { t } from '../i18n/index.ts';
 
 export type LoadModel = 'open' | 'closed';
 export type DataMode = 'sequential' | 'random' | 'unique';
@@ -18,16 +19,19 @@ export const ASSERT_OPS: Record<AssertType, string[]> = {
   json: ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'contains'],
   body_contains: ['contains', 'eq', 'ne'],
 };
-export const THRESHOLD_METRICS: { value: string; label: string; unit: string }[] = [
-  { value: 'latency.p50', label: 'latency.p50', unit: 'ms' },
-  { value: 'latency.p90', label: 'latency.p90', unit: 'ms' },
-  { value: 'latency.p95', label: 'latency.p95', unit: 'ms' },
-  { value: 'latency.p99', label: 'latency.p99', unit: 'ms' },
-  { value: 'latency.mean', label: 'latency.mean', unit: 'ms' },
-  { value: 'latency.max', label: 'latency.max', unit: 'ms' },
-  { value: 'error_rate', label: 'error_rate', unit: 'fraction (0.01 = 1%)' },
-  { value: 'rps', label: 'rps', unit: 'req/s' },
-];
+/** Threshold metrics for the form; the unit text follows the UI language. */
+export function thresholdMetrics(): { value: string; label: string; unit: string }[] {
+  return [
+    { value: 'latency.p50', label: 'latency.p50', unit: 'ms' },
+    { value: 'latency.p90', label: 'latency.p90', unit: 'ms' },
+    { value: 'latency.p95', label: 'latency.p95', unit: 'ms' },
+    { value: 'latency.p99', label: 'latency.p99', unit: 'ms' },
+    { value: 'latency.mean', label: 'latency.mean', unit: 'ms' },
+    { value: 'latency.max', label: 'latency.max', unit: 'ms' },
+    { value: 'error_rate', label: 'error_rate', unit: t('tests:scenario.unitFraction') },
+    { value: 'rps', label: 'rps', unit: 'req/s' },
+  ];
+}
 export const THRESHOLD_OPS = ['lt', 'lte', 'gt', 'gte'] as const;
 export const OP_SYMBOL: Record<string, string> = {
   lt: '<',
@@ -110,12 +114,17 @@ export interface FormThreshold {
 
 /** Regression rule vs the baseline run (YAML `regression`); exactly one limit key per rule. */
 export type RegressionKind = 'max_increase_pct' | 'max_increase' | 'max_decrease_pct' | 'max_decrease';
-export const REGRESSION_KINDS: { value: RegressionKind; label: string }[] = [
-  { value: 'max_increase_pct', label: 'max increase %' },
-  { value: 'max_increase', label: 'max increase (absolute)' },
-  { value: 'max_decrease_pct', label: 'max decrease %' },
-  { value: 'max_decrease', label: 'max decrease (absolute)' },
-];
+const REGRESSION_KIND_VALUES: RegressionKind[] = ['max_increase_pct', 'max_increase', 'max_decrease_pct', 'max_decrease'];
+
+/** The regression limit kinds with their (translated) labels. */
+export function regressionKinds(): { value: RegressionKind; label: string }[] {
+  return [
+    { value: 'max_increase_pct', label: t('tests:scenario.regMaxIncreasePct') },
+    { value: 'max_increase', label: t('tests:scenario.regMaxIncrease') },
+    { value: 'max_decrease_pct', label: t('tests:scenario.regMaxDecreasePct') },
+    { value: 'max_decrease', label: t('tests:scenario.regMaxDecrease') },
+  ];
+}
 export const REGRESSION_METRICS = ['p50_ms', 'p90_ms', 'p95_ms', 'p99_ms', 'mean_ms', 'max_ms', 'error_rate', 'rps'];
 
 export interface FormRegression {
@@ -124,9 +133,9 @@ export interface FormRegression {
   value: string;
 }
 
-export type AuthType = 'none' | 'login' | 'bearer' | 'basic';
+export type AuthType = 'none' | 'login' | 'bearer' | 'basic' | 'profile';
 export type AuthScope = 'per_user' | 'shared';
-export const AUTH_TYPES: AuthType[] = ['none', 'login', 'bearer', 'basic'];
+export const AUTH_TYPES: AuthType[] = ['none', 'login', 'bearer', 'basic', 'profile'];
 
 /**
  * The auth block (types.go Auth). type 'none' means no `auth:` key. Fields
@@ -146,6 +155,8 @@ export interface FormAuth {
   /** basic only. */
   username: string;
   password: string;
+  /** profile only: the name of a server-side auth profile (Settings › Auth profiles). */
+  profile: string;
   /** '' = Authorization. */
   header: string;
   /** '' = default ("Bearer {{token}}" for login). Must be empty for basic. */
@@ -180,6 +191,7 @@ export function emptyAuth(): FormAuth {
     token: '',
     username: '',
     password: '',
+    profile: '',
     header: '',
     value: '',
     inject: true,
@@ -243,11 +255,11 @@ export function defaultForm(): ScenarioForm {
     name: 'new-test',
     target: { ...defaultTarget('https://api.example.test'), timeout: '10s' },
     load: {
-      model: 'open',
+      // Same starting load as a new Quick test (see defaultQuick in quick.ts).
+      model: 'closed',
       stages: [
-        { duration: '30s', target: '50' },
-        { duration: '2m', target: '50' },
-        { duration: '15s', target: '0' },
+        { duration: '30s', target: '10' },
+        { duration: '2m', target: '10' },
       ],
       max_vus: '',
     },
@@ -306,6 +318,23 @@ export function parseDuration(s: string): number {
   return total;
 }
 
+/**
+ * A step's think time: "3s" (fixed) or "1s-5s" (a random time between both
+ * bounds on every run of the step). Returns the bounds in seconds, or null
+ * when the text is not valid. An empty text is not valid here; callers allow it.
+ */
+export function parseThink(s: string): { min: number; max: number } | null {
+  const v = s.trim();
+  const fixed = parseDuration(v);
+  if (Number.isFinite(fixed)) return { min: fixed, max: fixed };
+  for (let i = v.indexOf('-', 1); i > 0; i = v.indexOf('-', i + 1)) {
+    const lo = parseDuration(v.slice(0, i));
+    const hi = parseDuration(v.slice(i + 1));
+    if (Number.isFinite(lo) && Number.isFinite(hi) && hi >= lo) return { min: lo, max: hi };
+  }
+  return null;
+}
+
 // ---------- YAML -> form ----------
 
 export interface ParseOutcome {
@@ -321,7 +350,7 @@ export function yamlToForm(text: string): ParseOutcome {
     return { form: null, error: (e as Error).message };
   }
   if (doc === null || doc === undefined) doc = {};
-  if (!isObj(doc)) return { form: null, error: 'Top level of the scenario must be a mapping' };
+  if (!isObj(doc)) return { form: null, error: t('tests:scenario.topLevelMapping') };
 
   const target = isObj(doc.target) ? doc.target : {};
   const load = isObj(doc.load) ? doc.load : {};
@@ -359,7 +388,7 @@ export function yamlToForm(text: string): ParseOutcome {
     }),
     regression: arr(doc.regression).map((r) => {
       const o = isObj(r) ? r : {};
-      const kind = REGRESSION_KINDS.find((k) => o[k.value] !== undefined)?.value ?? 'max_increase_pct';
+      const kind = REGRESSION_KIND_VALUES.find((k) => o[k] !== undefined) ?? 'max_increase_pct';
       return { metric: str(o.metric), kind, value: str(o[kind]) };
     }),
   };
@@ -410,7 +439,10 @@ function parseAuth(v: unknown): FormAuth {
   const a = emptyAuth();
   if (!isObj(v)) return a;
   const t = str(v.type).trim().toLowerCase();
-  a.type = t === 'login' || t === 'bearer' || t === 'basic' ? t : 'none';
+  a.profile = str(v.profile).trim();
+  // The server reads `auth: {profile: x}` without a type as type profile.
+  if (t === '' && a.profile) a.type = 'profile';
+  else a.type = t === 'login' || t === 'bearer' || t === 'basic' || t === 'profile' ? t : 'none';
   const scope = str(v.scope).trim();
   a.scope = scope === 'per_user' || scope === 'shared' ? scope : '';
   a.refresh = str(v.refresh);
@@ -508,6 +540,7 @@ function authToObject(a: FormAuth): Obj | undefined {
     if (a.refresh.trim()) o.refresh = a.refresh.trim();
     o.login = httpStepToObject(a.login, true);
   }
+  if (a.type === 'profile') o.profile = a.profile.trim();
   if (a.type === 'bearer') o.token = a.token;
   if (a.type === 'basic') {
     o.username = a.username;
@@ -524,6 +557,8 @@ export function authHeaderPreview(a: FormAuth): { header: string; value: string 
   if (a.type === 'none') return null;
   const header = a.header.trim() || 'Authorization';
   let value = a.value.trim();
+  // A profile adds no header unless a value is set.
+  if (a.type === 'profile') return value ? { header, value } : null;
   if (a.type === 'basic') value = 'Basic base64(username:password)';
   else if (!value) value = a.type === 'login' ? 'Bearer {{token}}' : `Bearer ${a.token || '<token>'}`;
   return { header, value };
@@ -587,6 +622,7 @@ export function summarizeYaml(text: string): {
   steps: number;
   stages: FormStage[];
   maxVus: string;
+  baseUrl: string;
 } | null {
   const { form } = yamlToForm(text);
   if (!form) return null;
@@ -598,6 +634,7 @@ export function summarizeYaml(text: string): {
     steps: form.steps.length,
     stages: form.load.stages,
     maxVus: form.load.max_vus,
+    baseUrl: form.target.base_url,
   };
 }
 

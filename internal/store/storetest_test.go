@@ -53,9 +53,16 @@ func runStoreSuite(t *testing.T, newStore func(t *testing.T) Store) {
 		{"RunScheduleID", testRunScheduleID},
 		{"SuiteCRUD", testSuiteCRUD},
 		{"SuiteRuns", testSuiteRuns},
+		{"DeleteSuiteRun", testDeleteSuiteRun},
+		{"Maintenance", testMaintenance},
 		{"NotificationChannels", testNotificationChannels},
+		{"AuthProfiles", testAuthProfiles},
+		{"Settings", testSettings},
+		{"Audit", testAudit},
 		{"APITokens", testAPITokens},
+		{"Users", testUsers},
 		{"StartedBy", testStartedBy},
+		{"RunEnvironment", testRunEnvironment},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -658,7 +665,7 @@ func testMetrics(t *testing.T, s Store) {
 		return model.MetricPoint{
 			T: base.Add(time.Duration(sec) * time.Second), Elapsed: float64(sec), TargetRate: 100,
 			Active: int64(sec), Requests: int64(100 * sec), Errors: 1, Dropped: 2, RPS: 99.5,
-			ErrorRate: 0.01, MeanMs: 1.5, P50Ms: 1, P95Ms: 3, P99Ms: 4, MaxMs: 9.25, CPU: 0.5, Workers: 2,
+			ErrorRate: 0.01, MeanMs: 1.5, P50Ms: 1, P90Ms: 2, P95Ms: 3, P99Ms: 4, MaxMs: 9.25, CPU: 0.5, Workers: 2,
 		}
 	}
 	snap := func(sec int) []byte {

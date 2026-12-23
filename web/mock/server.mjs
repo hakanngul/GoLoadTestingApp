@@ -281,6 +281,7 @@ function genPoint(run, meta, t, opts = {}) {
     error_rate: requests ? round(errors / requests, 5) : 0,
     mean_ms: round(p50 * 1.15, 2),
     p50_ms: round(p50, 2),
+    p90_ms: round(p50 + (p95 - p50) * 0.78, 2),
     p95_ms: round(p95, 2),
     p99_ms: round(p99, 2),
     max_ms: round(p99 * (1.3 + rand() * 0.8), 2),
@@ -1469,18 +1470,30 @@ function addToken(name, scope, ageD, usedAgoH, expiresInD) {
 }
 addToken('grafana-viewer', 'read', 40, null, null);
 addToken('ci-main', 'run', 20, 3, 70);
-addToken('kiro-hakan', 'run', 9, 0.2, 81);
+addToken('kiro-user', 'run', 9, 0.2, 81);
 addToken('old-laptop', 'write', 200, 24 * 60, -3);
 
 // Attribute seeded runs to different starters so "started by" shows up in the UI.
 {
-  const who = ['admin', 'token:kiro-hakan', 'token:ci-main', '', 'schedule:Nightly soak'];
+  const who = ['admin', 'token:kiro-user', 'token:ci-main', '', 'schedule:Nightly soak'];
   let i = 0;
   for (const r of [...runs.values()].sort((x, y) => x.started_at.localeCompare(y.started_at))) {
     const w = r.schedule_id ? 'schedule:' + r.schedule_id : who[i++ % who.length];
     if (w) r.started_by = w;
   }
 }
+
+const PALETTES = ['yellow', 'blue', 'teal', 'purple', 'graphite'];
+const appSettings = {
+  palette: 'yellow',
+  retention: '',
+  public_url: 'https://goload.example.com',
+  allowlist: ['api.example.com', '*.staging.example.com'],
+  sources: { palette: 'startup', retention: 'startup', public_url: 'startup', allowlist: 'startup' },
+  at: undefined,
+  by: undefined,
+};
+const auditLog = [];
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -1800,6 +1813,76 @@ const server = createServer(async (req, res) => {
     }
 
     if (a === 'workers' && m === 'GET') return send(res, 200, workers());
+
+    // Application settings (superadmin): palette, retention, public URL, allowlist; audit log.
+    if (a === 'appearance' && m === 'GET') return send(res, 200, { palette: appSettings.palette });
+    if (a === 'audit' && m === 'GET') {
+      const limit = Number(url.searchParams.get('limit') || 100);
+      const offset = Number(url.searchParams.get('offset') || 0);
+      return send(res, 200, auditLog.slice().reverse().slice(offset, offset + limit));
+    }
+    if (a === 'settings' && b === 'retention-preview' && m === 'GET') {
+      const v = (url.searchParams.get('value') || '').trim();
+      if (v && !/^(\d+d)?(\d+h)?$/.test(v)) return apiErr(res, 400, 'invalid retention', ['value: invalid duration "' + v + '": want e.g. 90d, 36h or 1d12h']);
+      const old = v ? [...runs.values()].filter((r) => r.status !== 'running').slice(0, 12) : [];
+      return send(res, 200, {
+        retention: v,
+        count: old.length,
+        oldest: old.slice(0, 10).map((r) => ({ id: r.id, test_name: r.test_name, status: r.status, started_at: r.started_at })),
+      });
+    }
+    if (a === 'settings' && !b) {
+      const view = () => ({
+        palette: appSettings.palette,
+        palettes: PALETTES,
+        retention: appSettings.retention,
+        public_url: appSettings.public_url,
+        allowlist: appSettings.allowlist,
+        sources: { ...appSettings.sources },
+        runtime_available: true,
+        updated_at: appSettings.at,
+        updated_by: appSettings.by,
+      });
+      if (m === 'GET') return send(res, 200, view());
+      if (m === 'PUT') {
+        const body = await readJSON(req);
+        const errs = [];
+        const changes = [];
+        if (typeof body?.palette === 'string') {
+          if (!PALETTES.includes(body.palette)) errs.push('palette: must be one of ' + PALETTES.join(', '));
+          else changes.push(['palette', 'palette', body.palette]);
+        }
+        if (typeof body?.retention === 'string') {
+          const v = body.retention.trim() === '0' ? '' : body.retention.trim();
+          if (v && !/^(\d+d)?(\d+h)?$/.test(v)) errs.push('retention: invalid duration "' + v + '"');
+          else changes.push(['retention', 'retention', v]);
+        }
+        if (typeof body?.public_url === 'string') {
+          const v = body.public_url.trim().replace(/\/+$/, '');
+          if (v && !/^https?:\/\/[^/?#]+/.test(v)) errs.push('public_url: public URL must be an absolute URL such as https://goload.example.com');
+          else changes.push(['public_url', 'public URL', v]);
+        }
+        if (Array.isArray(body?.allowlist)) {
+          const list = body.allowlist.map((x) => String(x).trim()).filter(Boolean);
+          if (list.length === 0) errs.push('allowlist: at least one entry is required (a host name, *.domain, IP or CIDR)');
+          else if (list.includes('*') && !body.confirm_allow_all) errs.push('allowlist: "*" lets runs send load to any host; set confirm_allow_all to true to accept that');
+          else changes.push(['allowlist', 'target allowlist', list]);
+        }
+        if (!errs.length && !changes.length) errs.push('no setting given');
+        if (errs.length) return apiErr(res, 400, 'invalid settings', errs);
+        for (const [key, name, value] of changes) {
+          const from = Array.isArray(appSettings[key]) ? appSettings[key].join(', ') : appSettings[key] || 'none';
+          const to = Array.isArray(value) ? value.join(', ') : value || 'none';
+          appSettings[key] = value;
+          appSettings.sources[key] = 'ui';
+          if (from !== to) auditLog.push({ id: 'a_' + (auditLog.length + 1), at: new Date().toISOString(), actor: 'admin', action: 'setting.changed', target: name, detail: from + ' -> ' + to });
+        }
+        appSettings.at = new Date().toISOString();
+        appSettings.by = 'admin';
+        return send(res, 200, view());
+      }
+      return apiErr(res, 405, 'method not allowed');
+    }
 
     if (a === 'compare' && m === 'GET') {
       const ids = (url.searchParams.get('runs') || '').split(',').map((x) => x.trim()).filter(Boolean);

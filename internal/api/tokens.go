@@ -46,24 +46,63 @@ func routeScope(pattern string) model.TokenScope {
 	if !ok {
 		return model.ScopeAdmin
 	}
-	if path == "/api/tokens" || strings.HasPrefix(path, "/api/tokens/") {
+	if isTokenRoute(path) || path == "/api/users" || strings.HasPrefix(path, "/api/users/") || isAdminRoute(path) || isAuthProfileWrite(method, path) ||
+		(path == "/api/environments" && method != http.MethodGet && method != http.MethodHead) {
 		return model.ScopeAdmin
+	}
+	if path == "/api/audit" {
+		return model.ScopeWrite // members see the work entries only (handleAudit)
 	}
 	if method == http.MethodGet || method == http.MethodHead {
 		return model.ScopeRead
 	}
 	switch pattern {
-	case "POST /api/validate", "POST /api/schedules/preview":
+	case "POST /api/validate", "POST /api/schedules/preview", "POST /api/auth/logout":
 		return model.ScopeRead
 	case "POST /api/tests/try",
 		"POST /api/tests/{id}/runs",
 		"POST /api/runs/{id}/stop",
+		"POST /api/runs/{id}/notify",
 		"POST /api/suites/{id}/runs",
 		"POST /api/suite-runs/{id}/stop",
 		"POST /api/schedules/{id}/run-now":
 		return model.ScopeRun
 	}
 	return model.ScopeWrite
+}
+
+// isTokenRoute reports whether path is under /api/tokens.
+func isTokenRoute(path string) bool {
+	return path == "/api/tokens" || strings.HasPrefix(path, "/api/tokens/")
+}
+
+// routeNeed is the scope id needs for the route pattern. Signed-in users
+// manage API tokens with write scope (members see only their own, see the
+// handlers); every other caller needs the route's scope.
+func (s *server) routeNeed(id model.Identity, pattern string) model.TokenScope {
+	need := s.scopes[pattern]
+	if _, path, _ := strings.Cut(pattern, " "); id.Kind == "user" && isTokenRoute(path) {
+		need = model.ScopeWrite
+	}
+	return need
+}
+
+// tokenScope is the effective scope of an API token: never more than its
+// owner's current role grants.
+func tokenScope(t model.APIToken) model.TokenScope {
+	if t.OwnerID == "" {
+		return t.Scope
+	}
+	if c := t.OwnerRole.Scope(); c.Rank() < t.Scope.Rank() {
+		return c
+	}
+	return t.Scope
+}
+
+// ownsAllTokens reports whether id sees and manages every API token
+// (members only their own).
+func ownsAllTokens(id model.Identity) bool {
+	return !(id.Kind == "user" && id.User != nil && id.User.Role != model.RoleSuperadmin)
 }
 
 // hashToken returns the hex sha256 of a token secret (what the store keeps).
@@ -148,6 +187,18 @@ func (a *tokenAuth) lookup(ctx context.Context, secret string, now time.Time) (t
 	return c.tok, true, nil
 }
 
+// forgetOwner evicts every cached token of user id (after its role
+// changed or it was deleted).
+func (a *tokenAuth) forgetOwner(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for h, c := range a.cache {
+		if c.tok.OwnerID == id {
+			delete(a.cache, h)
+		}
+	}
+}
+
 // forget evicts every cached entry of token id (after DELETE).
 func (a *tokenAuth) forget(id string) {
 	a.mu.Lock()
@@ -184,12 +235,31 @@ func (s *server) handleListTokens(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, r, err)
 		return
 	}
-	list, err := ts.ListTokens(r.Context())
+	list, err := s.visibleTokens(r.Context(), ts)
 	if err != nil {
 		s.writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, nonNil(list))
+}
+
+// visibleTokens lists the tokens the caller may see and manage.
+func (s *server) visibleTokens(ctx context.Context, ts store.TokenStore) ([]model.APIToken, error) {
+	list, err := ts.ListTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := model.IdentityFrom(ctx)
+	if ownsAllTokens(id) {
+		return list, nil
+	}
+	own := list[:0]
+	for _, t := range list {
+		if t.OwnerID == id.User.ID {
+			own = append(own, t)
+		}
+	}
+	return own, nil
 }
 
 func (s *server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
@@ -218,13 +288,23 @@ func (s *server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, r, &httpError{status: http.StatusBadRequest, msg: "invalid token", details: problems})
 		return
 	}
+	caller, _ := model.IdentityFrom(r.Context())
+	if !caller.Scope.Includes(req.Scope) {
+		s.writeErr(w, r, &httpError{status: http.StatusForbidden,
+			msg: fmt.Sprintf("you have %q access and cannot create a token with %q scope", caller.Scope, req.Scope)})
+		return
+	}
+	owner := caller.OwnerID // an owned admin token passes its owner on
+	if caller.Kind == "user" && caller.User != nil {
+		owner = caller.User.ID
+	}
 	secret, err := newTokenSecret()
 	if err != nil {
 		s.writeErr(w, r, err)
 		return
 	}
 	now := time.Now().UTC()
-	tok := model.APIToken{Name: req.Name, Scope: req.Scope, Prefix: secret[:tokenPrefixLen], CreatedAt: now}
+	tok := model.APIToken{Name: req.Name, Scope: req.Scope, Prefix: secret[:tokenPrefixLen], CreatedAt: now, OwnerID: owner}
 	if req.ExpiresInDays > 0 {
 		exp := now.AddDate(0, 0, req.ExpiresInDays)
 		tok.ExpiresAt = &exp
@@ -238,6 +318,7 @@ func (s *server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, r, err)
 		return
 	}
+	s.audit(r, model.AuditTokenCreated, created.Name, fmt.Sprintf("scope %s", created.Scope))
 	writeJSON(w, http.StatusCreated, model.CreateTokenResponse{Token: created, Secret: secret})
 }
 
@@ -248,11 +329,27 @@ func (s *server) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if caller, _ := model.IdentityFrom(r.Context()); !ownsAllTokens(caller) {
+		own, err := s.visibleTokens(r.Context(), ts)
+		if err != nil {
+			s.writeErr(w, r, err)
+			return
+		}
+		mine := false
+		for _, t := range own {
+			mine = mine || t.ID == id
+		}
+		if !mine {
+			s.writeErr(w, r, store.ErrNotFound)
+			return
+		}
+	}
 	if err := ts.DeleteToken(r.Context(), id); err != nil {
 		s.writeErr(w, r, err)
 		return
 	}
 	s.tokens.forget(id)
+	s.audit(r, model.AuditTokenRevoked, id, "token revoked")
 	w.WriteHeader(http.StatusNoContent)
 }
 

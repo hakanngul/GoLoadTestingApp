@@ -51,12 +51,14 @@ func reportErr(err error) error {
 	return err
 }
 
-// parseWindow reads window=full|steady|custom (default steady) and, for
-// custom, from= and to= (seconds, 0 <= from < to).
+// parseWindow reads window=full|steady|custom (default full: the whole
+// run) and, for custom, from= and to= (seconds, 0 <= from < to).
 func parseWindow(q url.Values) (report.WindowSpec, error) {
 	kind := q.Get("window")
 	switch model.WindowKind(kind) {
-	case "", model.WindowSteady:
+	case "":
+		return report.Default, nil
+	case model.WindowSteady:
 		return report.Steady, nil
 	case model.WindowFull:
 		return report.WindowSpec{Kind: model.WindowFull}, nil
@@ -210,7 +212,7 @@ func attachment(w http.ResponseWriter, contentType, name string) {
 
 // csvHeader is the column list of export.csv.
 var csvHeader = []string{"t", "elapsed", "target", "active", "requests", "errors", "dropped", "rps",
-	"error_rate", "mean_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms", "cpu", "workers"}
+	"error_rate", "mean_ms", "p50_ms", "p90_ms", "p95_ms", "p99_ms", "max_ms", "cpu", "workers"}
 
 func (s *server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -232,8 +234,8 @@ func (s *server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	for _, p := range pts {
 		_ = cw.Write([]string{
 			p.T.UTC().Format(time.RFC3339Nano), f(p.Elapsed), f(p.TargetRate), i(p.Active), i(p.Requests),
-			i(p.Errors), i(p.Dropped), f(p.RPS), f(p.ErrorRate), f(p.MeanMs), f(p.P50Ms), f(p.P95Ms),
-			f(p.P99Ms), f(p.MaxMs), f(p.CPU), strconv.Itoa(p.Workers),
+			i(p.Errors), i(p.Dropped), f(p.RPS), f(p.ErrorRate), f(p.MeanMs), f(p.P50Ms), f(p.P90Ms),
+			f(p.P95Ms), f(p.P99Ms), f(p.MaxMs), f(p.CPU), strconv.Itoa(p.Workers),
 		})
 	}
 	cw.Flush()
@@ -331,7 +333,8 @@ func (s *server) handleTrend(w http.ResponseWriter, r *http.Request) {
 
 // handleSetBaseline sets ({"run_id": "<id>"}) or clears ({"run_id": ""})
 // a test's baseline: 404 unknown test or run, 400 run of another test,
-// 409 run not finished.
+// 409 run not finished or not passed (a failed, stopped or errored run is
+// no known-good reference, and every comparison against it would mislead).
 func (s *server) handleSetBaseline(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		RunID string `json:"run_id"`
@@ -364,6 +367,10 @@ func (s *server) handleSetBaseline(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "baseline run must be finished")
 			return
 		}
+		if run.Status != model.RunPassed {
+			writeError(w, http.StatusConflict, "baseline run must be a passed run")
+			return
+		}
 	}
 	t, err := s.store.SetBaseline(r.Context(), testID, req.RunID)
 	switch {
@@ -376,6 +383,56 @@ func (s *server) handleSetBaseline(w http.ResponseWriter, r *http.Request) {
 	}
 	t.Files = nonNil(t.Files)
 	writeJSON(w, http.StatusOK, t)
+}
+
+// handleCapacity answers GET /api/reports/capacity?from=&to=: finished runs
+// started in the range with peaks and per-step summaries. from and to are
+// dates (YYYY-MM-DD, to = end of that day) or RFC 3339 times; the default is
+// the last 30 days.
+func (s *server) handleCapacity(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	q := r.URL.Query()
+	to, err := parseRangeTime(q.Get("to"), true)
+	if err != nil {
+		s.writeErr(w, r, badRequest("to: %v", err))
+		return
+	}
+	if to.IsZero() {
+		to = now
+	}
+	from, err := parseRangeTime(q.Get("from"), false)
+	if err != nil {
+		s.writeErr(w, r, badRequest("from: %v", err))
+		return
+	}
+	if from.IsZero() {
+		from = to.Add(-defaultOverviewDays * 24 * time.Hour)
+	}
+	rep, err := s.reporter.Capacity(r.Context(), from, to)
+	if err != nil {
+		s.writeErr(w, r, reportErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
+}
+
+// parseRangeTime parses a date (YYYY-MM-DD, UTC; endOfDay moves it to the
+// last instant of that day) or an RFC 3339 time. "" gives the zero time.
+func parseRangeTime(v string, endOfDay bool) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+	if d, err := time.Parse(time.DateOnly, v); err == nil {
+		if endOfDay {
+			d = d.Add(24*time.Hour - time.Microsecond)
+		}
+		return d, nil
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("use YYYY-MM-DD or an RFC 3339 time")
+	}
+	return t.UTC(), nil
 }
 
 func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {

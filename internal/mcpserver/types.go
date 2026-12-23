@@ -318,10 +318,14 @@ func (h *handlers) url(path string) string {
 	return base + path
 }
 
-// publicBase is the server URL the user can open: Options.PublicURL, else
-// the API client's base URL.
+// publicBase is the server URL the user can open: Options.PublicURLFunc's
+// current answer or Options.PublicURL, else the API client's base URL.
 func (h *handlers) publicBase() string {
-	if u := strings.TrimSpace(h.opts.PublicURL); u != "" {
+	u := h.opts.PublicURL
+	if h.opts.PublicURLFunc != nil {
+		u = h.opts.PublicURLFunc()
+	}
+	if u = strings.TrimSpace(u); u != "" {
 		return strings.TrimRight(u, "/")
 	}
 	return strings.TrimRight(h.client.BaseURL, "/")

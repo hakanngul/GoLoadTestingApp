@@ -422,3 +422,69 @@ func TestUnknownModel(t *testing.T) {
 		t.Fatal("Run with unknown model succeeded")
 	}
 }
+
+// VUs that start together must not stay in step: with StartSpread their
+// first iterations are spread over the period instead of all at once.
+func TestClosedStartSpread(t *testing.T) {
+	run := func(spread time.Duration) []time.Time {
+		f := &fakeExec{sleep: time.Minute} // blocks: one recorded start per VU
+		e := New(scenario.Load{Model: scenario.ModelClosed, Stages: []scenario.Stage{
+			{Duration: scenario.Duration{Duration: 100 * time.Millisecond}, Target: 40},
+			{Duration: scenario.Duration{Duration: 1200 * time.Millisecond}, Target: 40},
+		}}, Options{Executor: f, StartSpread: spread})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		go func() { time.Sleep(1400 * time.Millisecond); cancel() }()
+		_ = e.Run(ctx)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return slices.Clone(f.started)
+	}
+	// 40 VUs started within 100 ms: without a spread nearly all of their
+	// first iterations fall in the first 150 ms.
+	count := func(ts []time.Time, from, to time.Duration) int {
+		if len(ts) == 0 {
+			return 0
+		}
+		t0 := slices.MinFunc(ts, func(a, b time.Time) int { return a.Compare(b) })
+		n := 0
+		for _, x := range ts {
+			if d := x.Sub(t0); d >= from && d < to {
+				n++
+			}
+		}
+		return n
+	}
+	flat := run(0)
+	spread := run(time.Second)
+	if len(flat) == 0 || len(spread) == 0 {
+		t.Fatalf("no iterations: flat=%d spread=%d", len(flat), len(spread))
+	}
+	if len(flat) != 40 || len(spread) < 25 {
+		t.Fatalf("iterations: flat=%d spread=%d, want 40 and (most of) 40", len(flat), len(spread))
+	}
+	if f, s := count(flat, 0, 150*time.Millisecond), count(spread, 0, 150*time.Millisecond); s >= f/2 {
+		t.Fatalf("spread did not delay the first iterations: %d in the first 150 ms vs %d without a spread", s, f)
+	}
+}
+
+// The offsets of the first n VUs cover [0, spread) evenly: every window of
+// spread/3 holds about n/3 of them, for any n.
+func TestStartOffsetIsEven(t *testing.T) {
+	spread := 3 * time.Second
+	for _, n := range []int{5, 12, 40, 97, 200} {
+		var third [3]int
+		for i := 0; i < n; i++ {
+			o := startOffset(spread, i)
+			if o < 0 || o >= spread {
+				t.Fatalf("offset %s outside [0, %s)", o, spread)
+			}
+			third[int(o/(time.Second))]++
+		}
+		for k, c := range third {
+			if want := float64(n) / 3; math.Abs(float64(c)-want) > 1.5 {
+				t.Errorf("n=%d: window %d holds %d VUs, want about %.1f", n, k, c, want)
+			}
+		}
+	}
+}

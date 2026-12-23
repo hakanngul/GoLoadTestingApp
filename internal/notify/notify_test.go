@@ -94,7 +94,7 @@ func TestSlackRunMessage(t *testing.T) {
 	if err := json.Unmarshal([]byte(bodies[0]), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := "GoLoad: run FAILED — checkout · 1,234 req · p95 45.0 ms · errors 2.1% · https://goload.example.com/runs/run-1"
+	want := "GoLoad: run FAILED — checkout · 1,234 req · p95 45.0 ms · errors 2.1% · https://goload.example.com/runs/run-1 · report: https://goload.example.com/run-report/run-1"
 	if got["text"] != want {
 		t.Fatalf("text = %q\nwant   %q", got["text"], want)
 	}
@@ -102,8 +102,8 @@ func TestSlackRunMessage(t *testing.T) {
 
 func TestMessageIncludesStartedBy(t *testing.T) {
 	n := New(Options{Store: store.NewMemory()})
-	got := n.runText(model.Run{ID: "r1", TestName: "checkout", Status: model.RunPassed, StartedBy: "token:kiro-hakan"})
-	if want := "GoLoad: run PASSED — checkout · started by token:kiro-hakan"; got != want {
+	got := n.runText(model.Run{ID: "r1", TestName: "checkout", Status: model.RunPassed, StartedBy: "token:kiro-user"})
+	if want := "GoLoad: run PASSED — checkout · started by token:kiro-user"; got != want {
 		t.Fatalf("run text = %q, want %q", got, want)
 	}
 	got = n.suiteText(model.SuiteRun{ID: "s1", SuiteName: "smoke", Status: model.RunPassed, StartedBy: "schedule:nightly"})

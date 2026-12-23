@@ -29,6 +29,12 @@ type Options struct {
 	HTTP httpx.Options
 	// WS tunes WebSocket steps.
 	WS wsx.Options
+	// Auth supplies the login of a scenario with auth.profile; required
+	// for such scenarios (see AuthSource).
+	Auth AuthSource
+	// OnAuthFatal, if set, is called (possibly more than once) when Auth
+	// reports that no account can log in, so the caller can end the run.
+	OnAuthFatal func(error)
 }
 
 // New returns an executor for sc and a function that releases idle
@@ -84,7 +90,7 @@ func newPlain(sc *scenario.Scenario, opts Options) (protocol.Executor, func(), e
 	m := &mixed{steps: make([]stepRef, len(sc.Steps)), cookies: sc.Target.CookiesEnabled()}
 	for i := range sc.Steps {
 		st := sc.Steps[i]
-		ref := stepRef{ws: st.IsWS(), think: st.ThinkTime.Duration}
+		ref := stepRef{ws: st.IsWS(), think: st.ThinkTime}
 		if ref.ws {
 			ref.idx = len(wsSc.Steps)
 			wsSc.Steps = append(wsSc.Steps, st)
@@ -109,7 +115,7 @@ func newPlain(sc *scenario.Scenario, opts Options) (protocol.Executor, func(), e
 type stepRef struct {
 	ws    bool
 	idx   int
-	think time.Duration
+	think scenario.Think
 }
 
 // mixed runs scenarios that contain both HTTP and ws steps.
@@ -166,7 +172,7 @@ func (m *mixed) Iterate(ctx context.Context, vars map[string]string, intended ti
 				vars[extracted[j]] = extracted[j+1]
 			}
 		}
-		if ref.think > 0 && !sleep(ctx, ref.think) {
+		if d := ref.think.Sample(); d > 0 && !sleep(ctx, d) {
 			return
 		}
 	}

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { SuiteDialog } from '../components/SuiteDialog';
@@ -11,6 +12,7 @@ import { describeMode, isActive, progress } from '../lib/suite';
 
 /** One suite: its test cases, a Run button and its run history. */
 export function SuitePage() {
+  const { t } = useTranslation(['suites', 'common']);
   const { id = '' } = useParams();
   const nav = useNavigate();
   const suite = useAsync(() => api.getSuite(id), [id]);
@@ -23,7 +25,7 @@ export function SuitePage() {
   const [err, setErr] = useState<unknown>(null);
   const [delErr, setDelErr] = useState<unknown>(null);
 
-  if (suite.error && !suite.data) return <ErrorAlert error={suite.error} title="Failed to load the suite" />;
+  if (suite.error && !suite.data) return <ErrorAlert error={suite.error} title={t('suites.page.loadFailed')} />;
   if (!suite.data) return <Loading />;
   const s = suite.data;
   const history = runs.data ?? [];
@@ -59,7 +61,7 @@ export function SuitePage() {
       <div className="page-head">
         <div>
           <div className="breadcrumb">
-            <Link to="/suites">Test suites</Link> /
+            <Link to="/suites">{t('suites.list.title')}</Link> /
           </div>
           <h1>{s.name}</h1>
           <div className="page-sub">
@@ -69,7 +71,7 @@ export function SuitePage() {
         </div>
         <span className="spacer" />
         <button className="btn ghost" onClick={() => setEditing(true)}>
-          <Icon name="edit" size={13} /> Edit
+          <Icon name="edit" size={13} /> {t('common:actions.edit')}
         </button>
         <button
           className="btn ghost danger"
@@ -78,16 +80,16 @@ export function SuitePage() {
             setDeleting(true);
           }}
         >
-          <Icon name="trash" size={13} /> Delete
+          <Icon name="trash" size={13} /> {t('common:actions.delete')}
         </button>
       </div>
 
-      <ErrorAlert error={err} title="Could not start the suite" />
+      <ErrorAlert error={err} title={t('suites.page.startFailed')} />
 
       <div className="suite-top">
         <div className="card">
           <div className="card-head">
-            <h2>Test cases</h2>
+            <h2>{t('suites.page.testCases')}</h2>
           </div>
           <div className="card-body">
             <ol className="suite-items readonly">
@@ -99,16 +101,16 @@ export function SuitePage() {
                       {it.test_name}
                     </Link>
                   ) : (
-                    <span className="suite-item-name muted" title="This test was deleted; the suite skips it">
-                      deleted test
+                    <span className="suite-item-name muted" title={t('suites.page.deletedTestTitle')}>
+                      {t('suites.deletedTest')}
                     </span>
                   )}
                   {it.load && (
-                    <span className="suite-load-tag" title="Load override for this test in the suite">
+                    <span className="suite-load-tag" title={t('suites.page.loadTagTitle')}>
                       {describeLoad(it.load)}
                     </span>
                   )}
-                  {it.workers > 1 && <span className="text-2 small-text">{it.workers} workers</span>}
+                  {it.workers > 1 && <span className="text-2 small-text">{t('suites.page.workers', { n: it.workers })}</span>}
                 </li>
               ))}
             </ol>
@@ -116,33 +118,33 @@ export function SuitePage() {
         </div>
         <div className="card suite-run-card">
           <div className="card-head">
-            <h2>Run the suite</h2>
+            <h2>{t('suites.page.runTitle')}</h2>
           </div>
           {active ? (
             <div className="card-body stack" style={{ gap: 10 }}>
-              <div className="text-2">This suite is running now.</div>
+              <div className="text-2">{t('suites.page.runningNow')}</div>
               <Link className="btn primary" to={`/suite-runs/${active.id}`}>
-                View live
+                {t('suites.page.viewLive')}
               </Link>
             </div>
           ) : (
             <div className="card-body stack" style={{ gap: 10 }}>
               <div className="field">
-                <label htmlFor="suite-label">Label (optional)</label>
+                <label htmlFor="suite-label">{t('suites.page.label')}</label>
                 <input
                   id="suite-label"
                   className="input"
                   maxLength={100}
-                  placeholder="e.g. v1.4.2"
+                  placeholder={t('suites.page.labelPlaceholder')}
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                 />
               </div>
               <button className="btn primary" onClick={start} disabled={busy || s.items.length === 0}>
-                <Icon name="play" size={12} /> {busy ? 'Starting…' : `Run ${s.items.length} test${s.items.length === 1 ? '' : 's'}`}
+                <Icon name="play" size={12} /> {busy ? t('suites.page.starting') : t('suites.page.runTests', { count: s.items.length })}
               </button>
               <p className="hint" style={{ margin: 0 }}>
-                Tests use their saved load unless the suite overrides it (tagged above); every run also appears under Runs.
+                {t('suites.page.runHint')}
               </p>
             </div>
           )}
@@ -153,21 +155,21 @@ export function SuitePage() {
 
       <div className="card" style={{ marginTop: 16 }}>
         <div className="card-head">
-          <h2>Run history</h2>
+          <h2>{t('suites.page.history')}</h2>
         </div>
         {runs.error && !runs.data ? <ErrorAlert error={runs.error} /> : null}
         {history.length === 0 ? (
-          <div className="empty">Not run yet.</div>
+          <div className="empty">{t('suites.page.notRunYet')}</div>
         ) : (
           <div className="table-wrap">
             <table className="t">
               <thead>
                 <tr>
-                  <th>Started</th>
-                  <th>Status</th>
-                  <th>Result</th>
-                  <th>Duration</th>
-                  <th>Label</th>
+                  <th>{t('suites.page.colStarted')}</th>
+                  <th>{t('suites.page.colStatus')}</th>
+                  <th>{t('suites.page.colResult')}</th>
+                  <th>{t('suites.page.colDuration')}</th>
+                  <th>{t('suites.page.colLabel')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -185,8 +187,12 @@ export function SuitePage() {
                       </td>
                       <td className="text-2">
                         {isActive(r)
-                          ? `${p.done}/${p.total} done`
-                          : `${p.passed} passed${p.failed ? ` · ${p.failed} failed` : ''}${p.skipped ? ` · ${p.skipped} skipped` : ''}`}
+                          ? t('suites.page.doneOf', { done: p.done, total: p.total })
+                          : [
+                              t('suites.page.nPassed', { n: p.passed }),
+                              ...(p.failed ? [t('suites.page.nFailed', { n: p.failed })] : []),
+                              ...(p.skipped ? [t('suites.page.nSkipped', { n: p.skipped })] : []),
+                            ].join(' · ')}
                       </td>
                       <td className="num-left">{fmtSeconds(runDurationS(r.started_at, r.finished_at))}</td>
                       <td className="text-2">{r.label || '—'}</td>
@@ -212,12 +218,8 @@ export function SuitePage() {
       )}
       {deleting && (
         <ConfirmDialog
-          title="Delete suite?"
-          message={
-            <>
-              <strong>{s.name}</strong> and its run history will be deleted. The tests and their runs are kept.
-            </>
-          }
+          title={t('suites.page.deleteTitle')}
+          message={<Trans t={t} i18nKey="suites.page.deleteMessage" values={{ name: s.name }} components={{ b: <strong /> }} />}
           busy={busy}
           error={delErr}
           onConfirm={doDelete}

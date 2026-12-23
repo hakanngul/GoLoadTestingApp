@@ -158,7 +158,7 @@ func TestValidateErrors(t *testing.T) {
 		{"empty step name", func(s *Scenario) { s.Steps[0].Name = "" }, "steps[0].name"},
 		{"bad path", func(s *Scenario) { s.Steps[0].Path = "api/x" }, "steps[0].path"},
 		{"bad method", func(s *Scenario) { s.Steps[0].Method = "FETCH" }, "steps[0].method"},
-		{"negative think", func(s *Scenario) { s.Steps[0].ThinkTime = d(-time.Second) }, "steps[0].think_time"},
+		{"negative think", func(s *Scenario) { s.Steps[0].ThinkTime = Think{Duration: -time.Second} }, "steps[0].think_time"},
 		{"empty step header", func(s *Scenario) { s.Steps[0].Headers = map[string]string{" ": "x"} }, "steps[0].headers"},
 		{"duplicate names", func(s *Scenario) {
 			s.Steps = append(s.Steps, Step{Name: s.Steps[0].Name, Method: "GET", Path: "/b"})

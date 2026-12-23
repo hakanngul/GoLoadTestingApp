@@ -8,7 +8,9 @@
 // Differences from one iteration of a run, all chosen to keep a trial
 // short: think times and ws hold/ping are skipped, at most MaxSteps steps
 // run, the whole iteration is bounded by Timeout, and the login cache is
-// fresh (auth type login always logs in).
+// fresh (auth type login always logs in). An auth profile uses the
+// server's shared, cached login (Options.Auth), so repeated trials do not
+// log in again.
 package trial
 
 import (
@@ -56,6 +58,9 @@ type Options struct {
 	MaxSteps int
 	// BodyLimit caps captured body text. 0 = DefaultBodyLimit.
 	BodyLimit int
+	// Auth supplies the login of a scenario with auth.profile (nil: such
+	// a scenario cannot be tried).
+	Auth executor.AuthSource
 }
 
 // entry tracks one reported step while the iteration runs.
@@ -122,6 +127,7 @@ func Run(ctx context.Context, sc *scenario.Scenario, opts Options) model.TryResu
 		wsSeen  = map[string]*httpx.Trace{}
 	)
 	xopts := executor.Options{
+		Auth: opts.Auth,
 		HTTP: httpx.Options{
 			MaxConnsPerHost: 4,
 			CheckURL:        opts.Allow,
@@ -196,6 +202,23 @@ func Run(ctx context.Context, sc *scenario.Scenario, opts Options) model.TryResu
 
 	ictx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
+	if a := sc.Auth; a != nil && a.Type == scenario.AuthProfileType && opts.Auth != nil {
+		// The profile's login is shared and cached: report it as the
+		// auth:login entry, then run the steps with the same grant.
+		e := byName[scenario.AuthLoginStep]
+		t0 := time.Now()
+		g, err := opts.Auth.Grant(ictx)
+		e.reported, e.DurationMs = true, ms(time.Since(t0))
+		if err != nil {
+			e.State, e.Error, e.err = model.TryFailed, err.Error(), err
+			return finish(append(pre, model.TryHint{Level: "error", Step: scenario.AuthLoginStep,
+				Message: fmt.Sprintf("Auth profile %q could not log in: %v. Check the profile in Settings › Auth profiles.", a.Profile, err)}))
+		}
+		e.State = model.TryPassed
+		pre = append(pre, model.TryHint{Level: "info", Step: scenario.AuthLoginStep,
+			Message: fmt.Sprintf("Logged in with auth profile %q as %s (shared login, obtained %s; reused by every run until a 401).",
+				a.Profile, g.Account, g.Obtained.Format(time.TimeOnly))})
+	}
 	vars := maps.Clone(opts.Vars)
 	if vars == nil {
 		vars = map[string]string{}
@@ -240,7 +263,7 @@ func trialScenario(sc *scenario.Scenario, opts Options) *scenario.Scenario {
 	t.Steps = make([]scenario.Step, n)
 	for i := 0; i < n; i++ {
 		st := sc.Steps[i]
-		st.ThinkTime = scenario.Duration{}
+		st.ThinkTime = scenario.Think{}
 		if st.WS != nil {
 			ws := *st.WS
 			ws.Hold, ws.PingEvery, ws.PingMessage = scenario.Duration{}, scenario.Duration{}, ""
@@ -258,6 +281,11 @@ func trialScenario(sc *scenario.Scenario, opts Options) *scenario.Scenario {
 // every step, all not_run.
 func newEntries(sc *scenario.Scenario) []*entry {
 	var out []*entry
+	if a := sc.Auth; a != nil && a.Type == scenario.AuthProfileType {
+		out = append(out, &entry{TryStep: model.TryStep{
+			Name: scenario.AuthLoginStep, Kind: "login", Index: -1, URL: "auth profile " + a.Profile,
+		}})
+	}
 	if a := sc.Auth; a != nil && a.Type == scenario.AuthLogin && a.Login != nil {
 		m := a.Login.Method
 		if m == "" {

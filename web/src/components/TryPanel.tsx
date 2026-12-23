@@ -1,8 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { TryFix, TryHeader, TryHint, TryResult, TryStep } from '../api/types';
+import { Trans, useTranslation } from 'react-i18next';
+import type { EnvironmentConfig, TryFix, TryHeader, TryHint, TryResult, TryStep } from '../api/types';
+import { trServer } from '../i18n/server.ts';
+import { envLabel } from '../lib/environments';
 import { fmtBytes } from '../lib/format';
 import { fmtMs, headerValue, prettyBody, redirectLines, sortHints, stepBadge, summary } from '../lib/trial';
 import { ErrorAlert, Icon } from './ui';
+import '../pages/environments.css';
 
 /**
  * Drawer showing the result of a "Test request" (one iteration of the
@@ -17,6 +21,9 @@ export function TryPanel({
   onClose,
   onRerun,
   onApply,
+  environments,
+  env,
+  onEnv,
 }: {
   result: TryResult | null;
   loading: boolean;
@@ -27,7 +34,15 @@ export function TryPanel({
   onRerun: () => void;
   /** Applies a fix to the editor; returns false when it no longer applies. */
   onApply: (fix: TryFix) => boolean;
+  /** Environments to choose from (absent while not loaded: the server uses its default). */
+  environments?: EnvironmentConfig;
+  /** Name of the chosen environment. */
+  env?: string;
+  /** Called with the new environment; the page sends the request again. */
+  onEnv?: (name: string) => void;
 }) {
+  const { t } = useTranslation(['tests', 'common']);
+  const choices = (environments?.environments ?? []).filter((e) => e.enabled);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -41,14 +56,32 @@ export function TryPanel({
       <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="try-title">
         <div className="drawer-head">
           <div>
-            <h2 id="try-title">Test request</h2>
-            <div className="hint">One iteration: login (if any) and each step once, exactly as a run sends them.</div>
+            <h2 id="try-title">{t('trial.title')}</h2>
+            <div className="hint">{t('trial.subtitle')}</div>
           </div>
           <span className="grow" />
+          {onEnv && choices.length > 1 && (
+            <label className="env-try-pick">
+              {t('trial.env')}
+              <select
+                className="input"
+                value={env ?? ''}
+                disabled={loading}
+                onChange={(e) => onEnv(e.target.value)}
+                aria-label={t('trial.env')}
+              >
+                {choices.map((e) => (
+                  <option key={e.name} value={e.name}>
+                    {envLabel(e)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button className="btn sm" onClick={onRerun} disabled={loading}>
-            <Icon name="refresh" size={13} /> {loading ? 'Sending…' : 'Send again'}
+            <Icon name="refresh" size={13} /> {loading ? t('common:actions.sending') : t('trial.sendAgain')}
           </button>
-          <button className="btn ghost icon sm" onClick={onClose} aria-label="Close">
+          <button className="btn ghost icon sm" onClick={onClose} aria-label={t('common:actions.close')}>
             <Icon name="x" />
           </button>
         </div>
@@ -56,10 +89,10 @@ export function TryPanel({
           {loading && !result ? (
             <div className="try-loading">
               <span className="spinner lg" />
-              <span>Sending one iteration…</span>
+              <span>{t('trial.sendingOne')}</span>
             </div>
           ) : error ? (
-            <ErrorAlert error={error} title="Test request failed" />
+            <ErrorAlert error={error} title={t('trial.failed')} />
           ) : result ? (
             <TryResultView result={result} stale={stale} loading={loading} onApply={onApply} />
           ) : null}
@@ -80,6 +113,7 @@ function TryResultView({
   loading: boolean;
   onApply: (fix: TryFix) => boolean;
 }) {
+  const { t } = useTranslation(['tests', 'common']);
   const sum = summary(result);
   const firstFailed = result.steps.findIndex((s) => s.state === 'failed');
   const [open, setOpen] = useState<Set<number>>(() => new Set(firstFailed >= 0 ? [firstFailed] : []));
@@ -103,17 +137,17 @@ function TryResultView({
         </span>
         <strong>{sum.text}</strong>
         <span className="grow" />
-        <span className="muted num">{fmtMs(result.duration_ms)} total</span>
+        <span className="muted num">{t('trial.total', { time: fmtMs(result.duration_ms) })}</span>
       </div>
       {stale && (
         <div className="hint try-stale">
-          <Icon name="alert" size={12} /> The scenario changed since this result — send again to re-check.
+          <Icon name="alert" size={12} /> {t('trial.stale')}
         </div>
       )}
       {dataKeys.length > 0 && (
         <div className="try-data">
           <span className="label" style={{ margin: 0 }}>
-            CSV row 1
+            {t('trial.csvRow')}
           </span>
           {dataKeys.map((k) => (
             <span className="try-var mono" key={k}>
@@ -124,7 +158,7 @@ function TryResultView({
       )}
 
       {hints.length > 0 && (
-        <section className="stack" style={{ gap: 6 }} aria-label="Hints">
+        <section className="stack" style={{ gap: 6 }} aria-label={t('trial.hints')}>
           {hints.map((h, i) => (
             <HintRow
               key={i}
@@ -138,7 +172,7 @@ function TryResultView({
         </section>
       )}
 
-      <section className="try-steps" aria-label="Steps">
+      <section className="try-steps" aria-label={t('trial.steps')}>
         {result.steps.map((s, i) => (
           <StepRow key={`${s.name}-${i}`} n={i + 1} step={s} open={open.has(i)} onToggle={() => toggle(i)} />
         ))}
@@ -148,6 +182,7 @@ function TryResultView({
 }
 
 function HintRow({ hint, applied, onApply }: { hint: TryHint; applied: boolean; onApply: (f: TryFix) => void }) {
+  const { t } = useTranslation(['tests', 'common']);
   const icon = hint.level === 'info' ? 'flag' : 'alert';
   return (
     <div className={`try-hint ${hint.level}`}>
@@ -156,17 +191,17 @@ function HintRow({ hint, applied, onApply }: { hint: TryHint; applied: boolean; 
       </span>
       <div className="try-hint-text">
         {hint.step && <span className="try-hint-step">{hint.step}</span>}
-        <span>{hint.message}</span>
+        <span>{trServer(hint.message)}</span>
         {hint.fix && (
           <div className="try-fix">
             <code className="mono">{hint.fix.value}</code>
             <button className="btn sm primary" disabled={applied} onClick={() => onApply(hint.fix!)}>
               {applied ? (
                 <>
-                  <Icon name="check" size={12} /> Applied
+                  <Icon name="check" size={12} /> {t('trial.applied')}
                 </>
               ) : (
-                'Apply'
+                t('common:actions.apply')
               )}
             </button>
           </div>
@@ -199,8 +234,9 @@ function StepRow({ n, step, open, onToggle }: { n: number; step: TryStep; open: 
 }
 
 function StepDetails({ step }: { step: TryStep }) {
+  const { t } = useTranslation(['tests', 'common']);
   if (step.state === 'not_run') {
-    return <div className="try-details hint">Not run: an earlier step failed or the trial stopped.</div>;
+    return <div className="try-details hint">{t('trial.stepNotRun')}</div>;
   }
   const ct = headerValue(step.response_headers, 'content-type');
   const hops = redirectLines(step);
@@ -208,16 +244,16 @@ function StepDetails({ step }: { step: TryStep }) {
   const cookiesSet = step.cookies_set ?? [];
   return (
     <div className="try-details">
-      {step.error && <div className="alert bad mono try-error">{step.error}</div>}
+      {step.error && <div className="alert bad mono try-error">{trServer(step.error)}</div>}
 
       {step.assertions.length > 0 && (
-        <Block title="Assertions">
+        <Block title={t('trial.assertions')}>
           <ul className="try-checks">
             {step.assertions.map((a, i) => (
               <li key={i} className={a.passed ? 'good' : 'bad'}>
                 <Icon name={a.passed ? 'check' : 'x'} size={12} />
                 <span className="mono">{a.assertion}</span>
-                {a.message && <span className="muted"> — {a.message}</span>}
+                {a.message && <span className="muted"> — {trServer(a.message)}</span>}
               </li>
             ))}
           </ul>
@@ -225,13 +261,15 @@ function StepDetails({ step }: { step: TryStep }) {
       )}
 
       {step.extracted.length > 0 && (
-        <Block title="Extracted variables">
+        <Block title={t('trial.extracted')}>
           <table className="try-kv">
             <tbody>
               {step.extracted.map((x, i) => (
                 <tr key={i}>
                   <td className="mono">{`{{${x.var}}}`}</td>
-                  <td className={x.ok ? 'mono' : 'bad'}>{x.ok ? x.value || <span className="muted">(empty)</span> : x.error}</td>
+                  <td className={x.ok ? 'mono' : 'bad'}>
+                    {x.ok ? x.value || <span className="muted">{t('trial.emptyValue')}</span> : trServer(x.error ?? '')}
+                  </td>
                   <td className="muted mono">
                     {x.source} {x.expr}
                   </td>
@@ -243,14 +281,14 @@ function StepDetails({ step }: { step: TryStep }) {
       )}
 
       {step.messages && step.messages.length > 0 && (
-        <Block title="Messages">
+        <Block title={t('trial.messages')}>
           <ul className="try-checks">
             {step.messages.map((m, i) => (
               <li key={i} className={m.error ? 'bad' : 'good'}>
                 <Icon name={m.error ? 'x' : 'check'} size={12} />
                 <span className="mono">{m.name}</span>
                 <span className="muted"> {fmtMs(m.duration_ms)}</span>
-                {m.error && <span className="muted"> — {m.error}</span>}
+                {m.error && <span className="muted"> — {trServer(m.error)}</span>}
               </li>
             ))}
           </ul>
@@ -261,7 +299,7 @@ function StepDetails({ step }: { step: TryStep }) {
         <Block
           title={
             <>
-              Redirects followed <span className="muted num">· {hops.length}</span>
+              {t('trial.redirects')} <span className="muted num">· {hops.length}</span>
             </>
           }
         >
@@ -270,20 +308,24 @@ function StepDetails({ step }: { step: TryStep }) {
               <li key={i}>
                 <span className="badge plain warn">{h.status}</span>
                 <span className="mono">{h.text}</span>
-                {h.cookies.length > 0 && <span className="muted"> — sets cookie {h.cookies.join(', ')}</span>}
+                {h.cookies.length > 0 && <span className="muted"> — {t('trial.setsCookie', { names: h.cookies.join(', ') })}</span>}
               </li>
             ))}
           </ul>
           {step.final_url && (
             <div className="hint">
-              The response below is from <span className="mono">{step.final_url}</span>; the step's time covers the whole
-              chain.
+              <Trans
+                t={t}
+                i18nKey="trial.finalUrl"
+                values={{ url: step.final_url }}
+                components={{ mono: <span className="mono" /> }}
+              />
             </div>
           )}
         </Block>
       )}
 
-      <Block title="Request">
+      <Block title={t('trial.request')}>
         {step.url && (
           <div className="mono try-url">
             <strong>{step.kind === 'ws' ? 'WS' : step.method}</strong> {step.url}
@@ -291,7 +333,7 @@ function StepDetails({ step }: { step: TryStep }) {
         )}
         {cookiesSent.length > 0 && (
           <div className="hint">
-            Cookies sent{hops.length > 0 ? ' with the final request' : ''} (names only):{' '}
+            {hops.length > 0 ? t('trial.cookiesSentFinal') : t('trial.cookiesSent')}{' '}
             <span className="mono">{cookiesSent.join(', ')}</span>
           </div>
         )}
@@ -303,25 +345,25 @@ function StepDetails({ step }: { step: TryStep }) {
         <Block
           title={
             <>
-              Response <span className="muted num">· {step.status} · {fmtBytes(step.bytes)}</span>
+              {t('trial.response')} <span className="muted num">· {step.status} · {fmtBytes(step.bytes)}</span>
             </>
           }
         >
           {cookiesSet.length > 0 && (
             <div className="hint">
-              Cookies stored for this virtual user (names only): <span className="mono">{cookiesSet.join(', ')}</span>
+              {t('trial.cookiesStored')} <span className="mono">{cookiesSet.join(', ')}</span>
             </div>
           )}
           <Headers h={step.response_headers} />
           {step.body_binary ? (
-            <div className="hint">Binary body ({fmtBytes(step.bytes)}) — not shown.</div>
+            <div className="hint">{t('trial.binaryBody', { size: fmtBytes(step.bytes) })}</div>
           ) : step.body ? (
             <>
               <pre className="try-body">{prettyBody(step.body, ct)}</pre>
-              {step.body_truncated && <div className="hint">Showing the start of the body only.</div>}
+              {step.body_truncated && <div className="hint">{t('trial.bodyTruncated')}</div>}
             </>
           ) : (
-            <div className="hint">Empty body.</div>
+            <div className="hint">{t('trial.emptyBody')}</div>
           )}
         </Block>
       )}

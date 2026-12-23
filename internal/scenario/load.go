@@ -167,6 +167,9 @@ func (s *Scenario) Validate() error {
 	// target
 	if s.Target.BaseURL == "" {
 		add("target.base_url", "must not be empty")
+	} else if strings.HasPrefix(strings.TrimSpace(s.Target.BaseURL), EnvRefPrefix) {
+		// {{env.api}}: the environment supplies the address when a run
+		// starts (package environ), and the result is validated then.
 	} else if u, err := url.Parse(s.Target.BaseURL); err != nil {
 		add("target.base_url", "invalid URL: %v", err)
 	} else if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -341,8 +344,10 @@ func validateStep(p string, st *Step) []error {
 	if !strings.HasPrefix(st.Path, "/") && !strings.HasPrefix(st.Path, "{{") {
 		add(p+".path", "must start with \"/\" or a {{variable}}, got %q", st.Path)
 	}
-	if st.ThinkTime.Duration < 0 {
+	if st.ThinkTime.Duration < 0 || st.ThinkTime.Max < 0 {
 		add(p+".think_time", "must not be negative")
+	} else if st.ThinkTime.Max != 0 && st.ThinkTime.Max < st.ThinkTime.Duration {
+		add(p+".think_time", "the upper bound of the range (%s) must not be below the lower bound (%s)", st.ThinkTime.Max, st.ThinkTime.Duration)
 	}
 	for k := range st.Headers {
 		if strings.TrimSpace(k) == "" {
@@ -440,8 +445,10 @@ func validateWSStep(p string, st *Step) []error {
 		!strings.HasPrefix(lp, "ws://") && !strings.HasPrefix(lp, "wss://") {
 		add(p+".path", "must start with \"/\", a {{variable}}, ws:// or wss://, got %q", st.Path)
 	}
-	if st.ThinkTime.Duration < 0 {
+	if st.ThinkTime.Duration < 0 || st.ThinkTime.Max < 0 {
 		add(p+".think_time", "must not be negative")
+	} else if st.ThinkTime.Max != 0 && st.ThinkTime.Max < st.ThinkTime.Duration {
+		add(p+".think_time", "the upper bound of the range (%s) must not be below the lower bound (%s)", st.ThinkTime.Max, st.ThinkTime.Duration)
 	}
 	for k := range st.Headers {
 		if strings.TrimSpace(k) == "" {
@@ -511,3 +518,28 @@ func validateWSStep(p string, st *Step) []error {
 	}
 	return errs
 }
+
+// ThinkSpread is the longest think time of any step: the period over which
+// the engine spreads the first iteration of each virtual user, so that VUs
+// do not run in lockstep (see engine.Options.StartSpread). 0 without think times.
+func (s *Scenario) ThinkSpread() time.Duration {
+	var d time.Duration
+	for _, st := range s.Steps {
+		d = max(d, st.ThinkTime.Longest())
+	}
+	return d
+}
+
+// EnvRefPrefix starts a reference to an environment variable,
+// {{env.KEY}}. The server replaces references before a run (package
+// environ); validation accepts one as target.base_url, and CheckVars does
+// not report them.
+const EnvRefPrefix = "{{env."
+
+// UsesEnv reports whether the scenario text refers to an environment
+// variable ({{env.KEY}}).
+func UsesEnv(src []byte) bool {
+	return envRefRE.Match(src)
+}
+
+var envRefRE = regexp.MustCompile(`\{\{\s*env\.[A-Za-z0-9_-]+\s*\}\}`)

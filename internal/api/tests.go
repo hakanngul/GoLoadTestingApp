@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -10,9 +12,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hakanngul/GoLoadTestingApp/internal/authprofile"
 	"github.com/hakanngul/GoLoadTestingApp/internal/data"
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
+	"github.com/hakanngul/GoLoadTestingApp/internal/store"
 )
 
 // testRequest is the body of POST /api/tests and PUT /api/tests/{id}.
@@ -175,6 +179,17 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	warnings := []string{}
+	if a := sc.Auth; a != nil && a.Type == scenario.AuthProfileType {
+		if ps, ok := s.store.(store.AuthProfileStore); ok {
+			p, err := ps.GetAuthProfileByName(r.Context(), a.Profile)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				warnings = append(warnings, fmt.Sprintf("auth.profile: no auth profile named %q (Settings › Auth profiles); runs will be rejected", a.Profile))
+			case err == nil:
+				sc.ProfileVars = authprofile.Vars(p)
+			}
+		}
+	}
 	for _, is := range sc.CheckVars(columns, known) {
 		warnings = append(warnings, is.String())
 	}
@@ -192,6 +207,11 @@ func (s *server) handleValidate(w http.ResponseWriter, r *http.Request) {
 // (*runner.Manager).
 type tryRunner interface {
 	Try(ctx context.Context, test model.Test) (model.TryResult, error)
+}
+
+// envTryRunner is a tryRunner that can try a test in an environment.
+type envTryRunner interface {
+	TryIn(ctx context.Context, test model.Test, environment string) (model.TryResult, error)
 }
 
 // handleTry runs one iteration of a (possibly unsaved) scenario and
@@ -226,7 +246,15 @@ func (s *server) handleTry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := tr.Try(r.Context(), test)
+	var (
+		res model.TryResult
+		err error
+	)
+	if et, ok := s.runner.(envTryRunner); ok {
+		res, err = et.TryIn(r.Context(), test, req.Environment)
+	} else {
+		res, err = tr.Try(r.Context(), test)
+	}
 	if err != nil {
 		s.writeErr(w, r, err)
 		return

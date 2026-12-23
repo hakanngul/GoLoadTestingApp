@@ -1,44 +1,81 @@
 // Pure helpers for API tokens, permissions and "started by" labels.
+import { t } from '../i18n/index.ts';
 
 export type Scope = 'read' | 'run' | 'write' | 'admin';
 
 export const SCOPES: Scope[] = ['read', 'run', 'write', 'admin'];
 
+// Labels are getters so they follow the UI language at read time (the
+// objects are built once at module load).
+const scopeInfo = (s: Scope) => ({
+  get label(): string {
+    return t(`settings:scopes.${s}.label`);
+  },
+  get description(): string {
+    return t(`settings:scopes.${s}.description`);
+  },
+});
+
 export const SCOPE_INFO: Record<Scope, { label: string; description: string }> = {
-  read: {
-    label: 'Read',
-    description: 'View tests, runs, reports and schedules. Cannot change or start anything.',
-  },
-  run: {
-    label: 'Run',
-    description: 'Read, try requests, start and stop runs and suites, run schedules now. Cannot edit tests.',
-  },
-  write: {
-    label: 'Write',
-    description: 'Run, plus create, edit and delete tests, suites, schedules, notifications, baselines and pins.',
-  },
-  admin: {
-    label: 'Admin',
-    description: 'Everything, including managing API tokens.',
-  },
+  read: scopeInfo('read'),
+  run: scopeInfo('run'),
+  write: scopeInfo('write'),
+  admin: scopeInfo('admin'),
 };
 
 /** Recommended presets shown next to the scope picker. */
 export const PRESETS: { label: string; scope: Scope }[] = [
-  { label: 'AI agent (Kiro, Claude Code)', scope: 'run' },
-  { label: 'CI pipeline', scope: 'run' },
-  { label: 'Dashboard / read-only viewer', scope: 'read' },
+  {
+    get label() {
+      return t('settings:presets.agent');
+    },
+    scope: 'run',
+  },
+  {
+    get label() {
+      return t('settings:presets.ci');
+    },
+    scope: 'run',
+  },
+  {
+    get label() {
+      return t('settings:presets.viewer');
+    },
+    scope: 'read',
+  },
 ];
 
 export const EXPIRY_OPTIONS: { days: number; label: string }[] = [
-  { days: 30, label: '30 days' },
-  { days: 90, label: '90 days' },
-  { days: 365, label: '1 year' },
-  { days: 0, label: 'Never' },
+  {
+    days: 30,
+    get label() {
+      return t('settings:expiry.days30');
+    },
+  },
+  {
+    days: 90,
+    get label() {
+      return t('settings:expiry.days90');
+    },
+  },
+  {
+    days: 365,
+    get label() {
+      return t('settings:expiry.year1');
+    },
+  },
+  {
+    days: 0,
+    get label() {
+      return t('settings:expiry.never');
+    },
+  },
 ];
 export const DEFAULT_EXPIRY_DAYS = 90;
 
-export const AUTH_DISABLED_MESSAGE = 'API tokens need serve -token (auth is disabled)';
+export function authDisabledMessage(): string {
+  return t('settings:tokens.authDisabledMessage');
+}
 
 const RANK: Record<Scope, number> = { read: 0, run: 1, write: 2, admin: 3 };
 
@@ -62,11 +99,11 @@ export function emptyTokenForm(): TokenForm {
 export function validateTokenForm(f: TokenForm): Record<string, string> {
   const errs: Record<string, string> = {};
   const name = f.name.trim();
-  if (!name) errs.name = 'Name is required';
-  else if (name.length > 100) errs.name = 'Name must be at most 100 characters';
-  if (!SCOPES.includes(f.scope)) errs.scope = 'Choose a scope';
+  if (!name) errs.name = t('settings:tokens.validation.nameRequired');
+  else if (name.length > 100) errs.name = t('settings:tokens.validation.nameTooLong');
+  if (!SCOPES.includes(f.scope)) errs.scope = t('settings:tokens.validation.chooseScope');
   if (!Number.isInteger(f.expiresDays) || f.expiresDays < 0 || f.expiresDays > 365) {
-    errs.expires = 'Expiry must be 0 (never) to 365 days';
+    errs.expires = t('settings:tokens.validation.expiryRange');
   }
   return errs;
 }
@@ -90,19 +127,19 @@ export function isExpired(expiresAt: string | undefined | null, now = Date.now()
 
 /** Expiry cell text: "never", "expired" or "in 12d". */
 export function expiryLabel(expiresAt: string | undefined | null, now = Date.now()): string {
-  if (!expiresAt) return 'never';
-  const t = Date.parse(expiresAt);
-  if (!Number.isFinite(t)) return 'never';
-  if (t <= now) return 'expired';
-  const d = (t - now) / 1000;
-  if (d < 3600) return `in ${Math.max(1, Math.ceil(d / 60))}m`;
-  if (d < 86400) return `in ${Math.floor(d / 3600)}h`;
-  return `in ${Math.floor(d / 86400)}d`;
+  if (!expiresAt) return t('settings:tokens.expiryNever');
+  const at = Date.parse(expiresAt);
+  if (!Number.isFinite(at)) return t('settings:tokens.expiryNever');
+  if (at <= now) return t('settings:tokens.expiryExpired');
+  const d = (at - now) / 1000;
+  if (d < 3600) return t('settings:tokens.expiryMinutes', { n: Math.max(1, Math.ceil(d / 60)) });
+  if (d < 86400) return t('settings:tokens.expiryHours', { n: Math.floor(d / 3600) });
+  return t('settings:tokens.expiryDays', { n: Math.floor(d / 86400) });
 }
 
 /** Last-used cell text; "never" when the token was not used yet. */
 export function lastUsedLabel(lastUsedAt: string | undefined | null, ago: (iso: string) => string): string {
-  return lastUsedAt ? ago(lastUsedAt) : 'never';
+  return lastUsedAt ? ago(lastUsedAt) : t('settings:tokens.lastUsedNever');
 }
 
 /** Formats started_by: "token:kiro" -> "kiro (token)". Empty -> "". */
@@ -113,14 +150,16 @@ export function formatStartedBy(by: string | undefined | null): string {
   if (i < 0) return s;
   const kind = s.slice(0, i);
   const name = s.slice(i + 1).trim();
-  if ((kind === 'token' || kind === 'schedule') && name) return `${name} (${kind})`;
+  if ((kind === 'token' || kind === 'schedule' || kind === 'user') && name) return `${name} (${t(`settings:tokens.startedByKind.${kind}`)})`;
   return s;
 }
 
 /** Prefixes a 403 message so it reads as a permission problem. */
 export function forbiddenMessage(message: string): string {
   const m = message.trim();
-  return m.toLowerCase().startsWith('not allowed') ? m : `Not allowed: ${m}`;
+  const prefix = t('settings:tokens.forbiddenPrefix');
+  const lower = m.toLowerCase();
+  return lower.startsWith('not allowed') || lower.startsWith(prefix.toLowerCase()) ? m : `${prefix}: ${m}`;
 }
 
 /** Snippet for registering the MCP server with the new token. */

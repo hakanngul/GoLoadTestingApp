@@ -38,6 +38,8 @@ const (
 	gap_ms, label, started_at, finished_at, items, error, started_by)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13)`
 
+	pgDeleteSuiteRunSQL = `DELETE FROM suite_runs WHERE id = $1`
+
 	pgUpdateSuiteRunSQL = `UPDATE suite_runs SET status = $2, finished_at = $3, items = $4::jsonb, error = $5
 	WHERE id = $1`
 )
@@ -236,4 +238,19 @@ func (p *Postgres) ListSuiteRuns(ctx context.Context, f SuiteRunFilter) ([]model
 		out = append(out, r)
 	}
 	return out, mapErr(rows.Err())
+}
+
+// DeleteSuiteRun removes one suite run.
+func (p *Postgres) DeleteSuiteRun(ctx context.Context, id string) error {
+	if !isUUID(id) {
+		return ErrNotFound
+	}
+	tag, err := p.pool.Exec(ctx, pgDeleteSuiteRunSQL, id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

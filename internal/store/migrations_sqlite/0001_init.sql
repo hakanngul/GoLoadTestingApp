@@ -1,10 +1,10 @@
 -- 0001_init (SQLite): tests, attached files, runs and their per-second
--- metrics. Mirrors migrations/0001_init.sql for PostgreSQL:
---   uuid        -> TEXT (canonical lowercase form, as the store hands out)
---   timestamptz -> INTEGER microseconds since the Unix epoch, UTC
---                  (the precision PostgreSQL keeps; sorts numerically)
---   jsonb       -> TEXT holding JSON
---   bytea       -> BLOB
+-- metrics.
+--   ids         -> TEXT (canonical lowercase form, as the store hands out)
+--   timestamps  -> INTEGER microseconds since the Unix epoch, UTC
+--                  (sorts numerically)
+--   JSON        -> TEXT holding JSON
+--   files       -> BLOB
 -- Foreign keys need PRAGMA foreign_keys=ON, which the store sets on every
 -- connection.
 

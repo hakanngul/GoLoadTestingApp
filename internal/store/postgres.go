@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,10 +14,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
+	"github.com/hakanngul/GoLoadTestingApp/internal/secret"
 )
 
-//go:embed migrations/*.sql
-var migrationFS embed.FS
+//go:embed migrations_postgres/*.sql
+var postgresMigrationFS embed.FS
 
 // migrationLockKey is the pg_advisory_lock key that serialises schema
 // migrations between masters starting concurrently ("goload" in ASCII).
@@ -29,6 +27,7 @@ const migrationLockKey int64 = 0x676f6c6f6164
 // Postgres is a Store backed by PostgreSQL through a pgx connection pool.
 type Postgres struct {
 	pool *pgxpool.Pool
+	box  *secret.Box // encrypts stored secrets (see SetSecretBox); nil = plain text
 }
 
 var _ Store = (*Postgres)(nil)
@@ -61,53 +60,17 @@ func (p *Postgres) Close() { p.pool.Close() }
 
 // ---- migrations ------------------------------------------------------------
 
-type migration struct {
-	version int
-	name    string
-	sql     string
-}
-
-// loadMigrations reads the PostgreSQL migrations/NNNN_name.sql, sorted by
-// version.
-func loadMigrations() ([]migration, error) { return loadMigrationsFrom(migrationFS, "migrations") }
-
-// loadMigrationsFrom reads dir/NNNN_name.sql from fsys, sorted by version.
-func loadMigrationsFrom(fsys fs.FS, dir string) ([]migration, error) {
-	entries, err := fs.ReadDir(fsys, dir)
-	if err != nil {
-		return nil, fmt.Errorf("store: read migrations: %w", err)
-	}
-	var out []migration
-	seen := map[int]string{}
-	for _, e := range entries {
-		name := e.Name()
-		prefix, _, ok := strings.Cut(name, "_")
-		if !ok || !strings.HasSuffix(name, ".sql") {
-			return nil, fmt.Errorf("store: bad migration file name %q (want NNNN_name.sql)", name)
-		}
-		v, err := strconv.Atoi(prefix)
-		if err != nil || v <= 0 {
-			return nil, fmt.Errorf("store: bad migration version in %q", name)
-		}
-		if prev, dup := seen[v]; dup {
-			return nil, fmt.Errorf("store: duplicate migration version %d (%s, %s)", v, prev, name)
-		}
-		seen[v] = name
-		body, err := fs.ReadFile(fsys, dir+"/"+name)
-		if err != nil {
-			return nil, fmt.Errorf("store: read migration %s: %w", name, err)
-		}
-		out = append(out, migration{version: v, name: name, sql: string(body)})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].version < out[j].version })
-	return out, nil
+// loadPostgresMigrations reads the PostgreSQL migrations_postgres/NNNN_name.sql,
+// sorted by version.
+func loadPostgresMigrations() ([]migration, error) {
+	return loadMigrationsFrom(postgresMigrationFS, "migrations_postgres")
 }
 
 // migrate applies pending migrations in version order, each in its own
 // transaction, while holding a session-level advisory lock so concurrent
 // masters cannot race.
 func migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	migs, err := loadMigrations()
+	migs, err := loadPostgresMigrations()
 	if err != nil {
 		return err
 	}
@@ -204,7 +167,7 @@ const filesExpr = `COALESCE((SELECT json_agg(json_build_object('name', f.name, '
 func runCols(alias string) string {
 	cols := []string{"id::text", "test_id::text", "test_name", "status", "yaml", "workers",
 		"started_at", "finished_at", "summary", "thresholds", "peak_cpu", "warnings", "error",
-		"label", "notes", "schedule_id", "pinned", "started_by"}
+		"label", "notes", "schedule_id", "pinned", "started_by", "environment"}
 	for i, c := range cols {
 		cols[i] = alias + "." + c
 	}
@@ -228,13 +191,13 @@ type runRow struct {
 	errText                            *string
 	label, notes, scheduleID           *string
 	pinned                             *bool
-	startedBy                          *string
+	startedBy, environment             *string
 }
 
 func (r *runRow) dest() []any {
 	return []any{&r.id, &r.testID, &r.testName, &r.status, &r.yaml, &r.workers,
 		&r.startedAt, &r.finishedAt, &r.summary, &r.thresholds, &r.peakCPU, &r.warnings, &r.errText,
-		&r.label, &r.notes, &r.scheduleID, &r.pinned, &r.startedBy}
+		&r.label, &r.notes, &r.scheduleID, &r.pinned, &r.startedBy, &r.environment}
 }
 
 // run converts a scanned row; ok is false when the row was all NULL.
@@ -243,21 +206,22 @@ func (r *runRow) run() (model.Run, bool, error) {
 		return model.Run{}, false, nil
 	}
 	out := model.Run{
-		ID:         *r.id,
-		TestID:     deref(r.testID),
-		TestName:   deref(r.testName),
-		Status:     model.RunStatus(deref(r.status)),
-		YAML:       deref(r.yaml),
-		Workers:    int(deref(r.workers)),
-		PeakCPU:    deref(r.peakCPU),
-		Error:      deref(r.errText),
-		Label:      deref(r.label),
-		Notes:      deref(r.notes),
-		ScheduleID: deref(r.scheduleID),
-		Pinned:     deref(r.pinned),
-		StartedBy:  deref(r.startedBy),
-		Thresholds: []model.ThresholdResult{},
-		Warnings:   []string{},
+		ID:          *r.id,
+		TestID:      deref(r.testID),
+		TestName:    deref(r.testName),
+		Status:      model.RunStatus(deref(r.status)),
+		YAML:        deref(r.yaml),
+		Workers:     int(deref(r.workers)),
+		PeakCPU:     deref(r.peakCPU),
+		Error:       deref(r.errText),
+		Label:       deref(r.label),
+		Notes:       deref(r.notes),
+		ScheduleID:  deref(r.scheduleID),
+		Pinned:      deref(r.pinned),
+		StartedBy:   deref(r.startedBy),
+		Environment: deref(r.environment),
+		Thresholds:  []model.ThresholdResult{},
+		Warnings:    []string{},
 	}
 	if r.startedAt != nil {
 		out.StartedAt = r.startedAt.UTC()
@@ -549,16 +513,16 @@ func (p *Postgres) CreateRun(ctx context.Context, r model.Run) (model.Run, error
 	}
 	id := newID()
 	// $1 id, $2 test_id, $3.. = runArgs; $14 = now; $15 label; $16 notes;
-	// $17 schedule_id; $18 started_by.
+	// $17 schedule_id; $18 started_by; $19 environment.
 	row := p.pool.QueryRow(ctx, `
 		INSERT INTO runs (id, test_id, test_name, status, yaml, workers, started_at, finished_at,
-		                  summary, thresholds, peak_cpu, warnings, error, label, notes, schedule_id, started_by)
+		                  summary, thresholds, peak_cpu, warnings, error, label, notes, schedule_id, started_by, environment)
 		SELECT $1::uuid, t.id, COALESCE(NULLIF($3::text, ''), t.name), COALESCE(NULLIF($4::text, ''), 'queued'),
 		       $5::text, $6::integer, COALESCE($7::timestamptz, $14::timestamptz), $8::timestamptz,
-		       $9::jsonb, $10::jsonb, $11::double precision, $12::jsonb, $13::text, $15::text, $16::text, $17::text, $18::text
+		       $9::jsonb, $10::jsonb, $11::double precision, $12::jsonb, $13::text, $15::text, $16::text, $17::text, $18::text, $19::text
 		FROM tests t WHERE t.id = $2::uuid
 		RETURNING `+runCols("runs"),
-		append([]any{id, r.TestID}, append(args, now(), r.Label, r.Notes, r.ScheduleID, r.StartedBy)...)...)
+		append([]any{id, r.TestID}, append(args, now(), r.Label, r.Notes, r.ScheduleID, r.StartedBy, r.Environment)...)...)
 	var rr runRow
 	if err := row.Scan(rr.dest()...); err != nil {
 		return model.Run{}, mapErr(err)

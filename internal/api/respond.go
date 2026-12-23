@@ -13,6 +13,7 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
 	"github.com/hakanngul/GoLoadTestingApp/internal/runner"
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
+	"github.com/hakanngul/GoLoadTestingApp/internal/secret"
 	"github.com/hakanngul/GoLoadTestingApp/internal/store"
 )
 
@@ -80,6 +81,10 @@ func (s *server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, cluster.ErrNotEnoughWorkers):
 		writeError(w, http.StatusConflict, "not enough idle workers", err.Error())
+	case errors.Is(err, secret.ErrNoKey), errors.Is(err, secret.ErrWrongKey):
+		// The message names the variable, never a secret.
+		s.log.Error("stored secrets cannot be decrypted", "error", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "stored secrets are encrypted, but "+secret.KeyEnv+" is missing or wrong")
 	case errors.Is(err, runner.ErrShuttingDown):
 		writeError(w, http.StatusServiceUnavailable, "server is shutting down")
 	case errors.As(err, &vd):

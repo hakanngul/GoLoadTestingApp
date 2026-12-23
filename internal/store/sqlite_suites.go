@@ -41,6 +41,8 @@ const (
 	sqliteCreateSuiteRunSQL = `INSERT INTO suite_runs (id, suite_id, suite_name, status, mode, stop_on_failure,
 	gap_ms, label, started_at, finished_at, items, error, started_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
+	sqliteDeleteSuiteRunSQL = `DELETE FROM suite_runs WHERE id = ?`
+
 	sqliteUpdateSuiteRunSQL = `UPDATE suite_runs SET status = ?, finished_at = ?, items = ?, error = ? WHERE id = ?`
 )
 
@@ -231,4 +233,12 @@ func (s *SQLite) ListSuiteRuns(ctx context.Context, f SuiteRunFilter) ([]model.S
 		out = append(out, r)
 	}
 	return out, sqliteErr(rows.Err())
+}
+
+// DeleteSuiteRun removes one suite run.
+func (s *SQLite) DeleteSuiteRun(ctx context.Context, id string) error {
+	if !isUUID(id) {
+		return ErrNotFound
+	}
+	return s.execOne(ctx, sqliteDeleteSuiteRunSQL, id)
 }

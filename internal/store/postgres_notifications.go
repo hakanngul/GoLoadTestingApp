@@ -39,8 +39,13 @@ func (r *pgNotificationRow) dest() []any {
 	return []any{&c.ID, &c.Name, &c.Kind, &c.URL, &r.events, &c.OnlyFailures, &c.Enabled, &c.CreatedAt, &c.UpdatedAt}
 }
 
-func (r *pgNotificationRow) channel() (model.NotificationChannel, error) {
+func (r *pgNotificationRow) channel(open func(string) (string, error)) (model.NotificationChannel, error) {
 	out := r.c
+	url, err := open(out.URL)
+	if err != nil {
+		return model.NotificationChannel{}, err
+	}
+	out.URL = url
 	events, err := decodeEvents(r.events)
 	if err != nil {
 		return model.NotificationChannel{}, err
@@ -58,7 +63,7 @@ func (p *Postgres) getNotification(ctx context.Context, q interface {
 	if err := q.QueryRow(ctx, pgGetNotificationSQL, id).Scan(r.dest()...); err != nil {
 		return model.NotificationChannel{}, mapErr(err)
 	}
-	return r.channel()
+	return r.channel(p.openSecret)
 }
 
 // ListNotificationChannels returns every channel, oldest created first.
@@ -74,7 +79,7 @@ func (p *Postgres) ListNotificationChannels(ctx context.Context) ([]model.Notifi
 		if err := rows.Scan(r.dest()...); err != nil {
 			return nil, mapErr(err)
 		}
-		c, err := r.channel()
+		c, err := r.channel(p.openSecret)
 		if err != nil {
 			return nil, err
 		}
@@ -100,11 +105,15 @@ func (p *Postgres) CreateNotificationChannel(ctx context.Context, c model.Notifi
 	if err != nil {
 		return model.NotificationChannel{}, err
 	}
+	sealed, err := p.sealSecret(c.URL)
+	if err != nil {
+		return model.NotificationChannel{}, err
+	}
 	id := newID()
 	var out model.NotificationChannel
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, pgCreateNotificationSQL,
-			id, c.Name, c.Kind, c.URL, events, c.OnlyFailures, c.Enabled, now()); err != nil {
+			id, c.Name, c.Kind, sealed, events, c.OnlyFailures, c.Enabled, now()); err != nil {
 			return mapErr(err)
 		}
 		out, err = p.getNotification(ctx, tx, id)
@@ -125,10 +134,14 @@ func (p *Postgres) UpdateNotificationChannel(ctx context.Context, c model.Notifi
 	if err != nil {
 		return model.NotificationChannel{}, err
 	}
+	sealed, err := p.sealSecret(c.URL)
+	if err != nil {
+		return model.NotificationChannel{}, err
+	}
 	var out model.NotificationChannel
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, pgUpdateNotificationSQL,
-			c.ID, c.Name, c.Kind, c.URL, events, c.OnlyFailures, c.Enabled, now())
+			c.ID, c.Name, c.Kind, sealed, events, c.OnlyFailures, c.Enabled, now())
 		if err != nil {
 			return mapErr(err)
 		}

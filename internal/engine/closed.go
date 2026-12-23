@@ -31,7 +31,7 @@ func (e *Engine) runClosed(ctx context.Context, r *runState, segs []segment, sta
 			stops = append(stops, stop)
 			r.wg.Add(1)
 			e.vus.Add(1)
-			go e.vu(ctx, r, stop)
+			go e.vu(ctx, r, stop, len(stops)-1)
 		}
 		for len(stops) > n {
 			last := len(stops) - 1
@@ -60,16 +60,44 @@ func (e *Engine) runClosed(ctx context.Context, r *runState, segs []segment, sta
 	}
 }
 
+// startOffset is the delay before the first iteration of the VU with the
+// given index: index * golden ratio, modulo 1, of the spread. Such a sequence
+// covers [0, spread) evenly for any number of VUs (random offsets leave
+// gaps and clumps, and a VU keeps its phase for the whole run, so a gap
+// shows up as a dip in the request rate every think-time period).
+func startOffset(spread time.Duration, index int) time.Duration {
+	const golden = 0.6180339887498949
+	frac := math.Mod(float64(index+1)*golden, 1)
+	return time.Duration(float64(spread) * frac)
+}
+
 // vu is one closed-model virtual user. It exits after its current iteration
 // once stop is closed or ctx (the scheduling context) is done.
 //
 // The VU owns one protocol.Session (its cookie jar) for its whole life, so
 // cookies set in one iteration are sent in the next, like a Locust user or
 // a JMeter thread. A VU started later (ramp-up) starts with an empty jar.
-func (e *Engine) vu(ctx context.Context, r *runState, stop <-chan struct{}) {
+func (e *Engine) vu(ctx context.Context, r *runState, stop <-chan struct{}, index int) {
 	defer r.wg.Done()
 	defer e.vus.Add(-1)
 	iterCtx := protocol.WithSession(r.iterCtx, protocol.NewSession())
+	if spread := e.opts.StartSpread; spread > 0 {
+		// The VU counts as running while it waits for its slot.
+		e.active.Add(1)
+		t := time.NewTimer(startOffset(spread, index))
+		select {
+		case <-t.C:
+		case <-stop:
+			t.Stop()
+			e.active.Add(-1)
+			return
+		case <-ctx.Done():
+			t.Stop()
+			e.active.Add(-1)
+			return
+		}
+		e.active.Add(-1)
+	}
 	for {
 		select {
 		case <-stop:

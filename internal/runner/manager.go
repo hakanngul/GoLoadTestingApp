@@ -15,8 +15,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hakanngul/GoLoadTestingApp/internal/authprofile"
 	"github.com/hakanngul/GoLoadTestingApp/internal/cluster"
 	"github.com/hakanngul/GoLoadTestingApp/internal/data"
+	"github.com/hakanngul/GoLoadTestingApp/internal/environ"
 	"github.com/hakanngul/GoLoadTestingApp/internal/metrics"
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol/executor"
@@ -24,6 +26,7 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/provision"
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
 	"github.com/hakanngul/GoLoadTestingApp/internal/store"
+	"github.com/hakanngul/GoLoadTestingApp/internal/stress"
 )
 
 // DefaultMaxErrorSamples is used when Options.MaxErrorSamples is 0.
@@ -100,6 +103,11 @@ func ValidateRunMeta(label, notes string) error {
 type Options struct {
 	// Store persists runs, metric points and error samples. Required.
 	Store store.Store
+	// Environments returns the environment configuration (package
+	// environ). When set, Start runs every test in the environment its
+	// request names (or the default one) and records it on the run; nil
+	// runs tests as written.
+	Environments func(ctx context.Context) (model.EnvironmentConfig, error)
 	// MaxErrorSamples caps the failed requests kept per run. 0 means
 	// DefaultMaxErrorSamples; a negative value disables sampling.
 	MaxErrorSamples int
@@ -130,12 +138,29 @@ type Options struct {
 	// 0 means DefaultProvisionTimeout.
 	ProvisionTimeout time.Duration
 
+	// AuthProfiles resolves auth profiles (scenario auth.profile). nil:
+	// scenarios with a profile are rejected.
+	AuthProfiles AuthProfiles
+
 	// OnFinish, if set, is called once per run after its final status
 	// (passed, failed, stopped or error; local and remote runs) has been
 	// persisted, with the stored run. It runs on the run's goroutine and
 	// must not block: hand the run to a queue (see package notify).
 	OnFinish func(model.Run)
 }
+
+// AuthProfiles resolves an auth profile by name (implemented by
+// *authprofile.Provider). Errors wrapping ErrProfileNotFound mark an
+// unknown name.
+type AuthProfiles interface {
+	// Source returns the login of the profile for the environment env (the
+	// zero Target for a server without environments).
+	Source(ctx context.Context, name string, env authprofile.Target) (executor.AuthSource, error)
+}
+
+// AuthLoginTimeout bounds the login of an auth profile before a run
+// starts (accounts, retries and backoff included).
+var AuthLoginTimeout = 2 * time.Minute
 
 // Manager runs tests in-process. It implements Runner and is safe for
 // concurrent use; any number of runs may be active at once, each fully
@@ -156,6 +181,8 @@ type Manager struct {
 	workerToken      string
 	provisionTimeout time.Duration
 	onFinish         func(model.Run)
+	authProfiles     AuthProfiles
+	environments     func(ctx context.Context) (model.EnvironmentConfig, error)
 
 	mu     sync.Mutex
 	runs   map[string]*activeRun
@@ -183,6 +210,8 @@ func NewManager(opts Options) *Manager {
 		workerToken:      opts.WorkerToken,
 		provisionTimeout: opts.ProvisionTimeout,
 		onFinish:         opts.OnFinish,
+		authProfiles:     opts.AuthProfiles,
+		environments:     opts.Environments,
 	}
 	if m.provisionTimeout <= 0 {
 		m.provisionTimeout = DefaultProvisionTimeout
@@ -222,6 +251,10 @@ func (m *Manager) Start(ctx context.Context, test model.Test, req model.StartRun
 	if m.isClosed() {
 		return model.Run{}, ErrShuttingDown
 	}
+	envName, target, err := m.applyEnvironment(ctx, &test, req.Environment)
+	if err != nil {
+		return model.Run{}, err
+	}
 	sc, err := scenario.Parse([]byte(test.YAML))
 	if err != nil {
 		return model.Run{}, newValidationError(err)
@@ -258,9 +291,23 @@ func (m *Manager) Start(ctx context.Context, test model.Test, req model.StartRun
 	if err != nil {
 		return model.Run{}, err
 	}
+	// An auth profile logs in now, before the run exists (like Locust's
+	// test_start): a profile that cannot log in fails the start with a
+	// clear error instead of a run full of failed requests. The login is
+	// cached and shared, so later runs usually reuse it.
+	src, grant, err := m.profileLogin(ctx, sc, target)
+	if err != nil {
+		return model.Run{}, err
+	}
+	var abort atomic.Pointer[activeRun] // set once the run exists
 	// Redirect hops to another host are vetted by the allowlist, like the
 	// configured targets above (nil = no allowlist: follow everything).
-	exec, closeExec, err := executor.New(sc, executor.Options{HTTP: httpx.Options{CheckRedirect: m.allow}})
+	exec, closeExec, err := executor.New(sc, executor.Options{HTTP: httpx.Options{CheckRedirect: m.allow},
+		Auth: src, OnAuthFatal: func(err error) {
+			if ar := abort.Load(); ar != nil {
+				ar.abort(err)
+			}
+		}})
 	if err != nil {
 		return model.Run{}, &ValidationError{Details: []string{err.Error()}}
 	}
@@ -278,18 +325,19 @@ func (m *Manager) Start(ctx context.Context, test model.Test, req model.StartRun
 	}
 
 	run, err := m.store.CreateRun(ctx, model.Run{
-		TestID:     test.ID,
-		TestName:   test.Name,
-		Status:     status,
-		YAML:       test.YAML,
-		Workers:    workers,
-		StartedAt:  m.now(),
-		Thresholds: []model.ThresholdResult{},
-		Warnings:   []string{},
-		Label:      label,
-		Notes:      req.Notes,
-		ScheduleID: req.ScheduleID,
-		StartedBy:  req.StartedBy,
+		TestID:      test.ID,
+		TestName:    test.Name,
+		Status:      status,
+		YAML:        test.YAML,
+		Workers:     workers,
+		StartedAt:   m.now(),
+		Thresholds:  []model.ThresholdResult{},
+		Warnings:    []string{},
+		Label:       label,
+		Notes:       req.Notes,
+		ScheduleID:  req.ScheduleID,
+		StartedBy:   req.StartedBy,
+		Environment: envName,
 	})
 	if err != nil {
 		if plan == nil {
@@ -313,6 +361,14 @@ func (m *Manager) Start(ctx context.Context, test model.Test, req model.StartRun
 		subs:   make(map[*subscriber]struct{}),
 	}
 
+	if req.Load != nil && req.Load.Mode == model.LoadStress {
+		unit, ceiling := stress.UnitIts, float64(req.Load.Rate)
+		if sc.Load.Model == scenario.ModelClosed {
+			unit, ceiling = stress.UnitVUs, float64(req.Load.Users)
+		}
+		ar.stress = stress.New(stress.NewConfig(req.Load.Stress, unit, ceiling))
+	}
+
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -330,6 +386,10 @@ func (m *Manager) Start(ctx context.Context, test model.Test, req model.StartRun
 	m.runs[run.ID] = ar
 	m.wg.Add(1)
 	m.mu.Unlock()
+	abort.Store(ar)
+	if src != nil && plan != nil {
+		plan.auth = &cluster.AuthSpec{Source: src, Grant: grant, OnFatal: ar.abort}
+	}
 
 	if plan != nil {
 		go m.executeRemote(runCtx, ar, sc, test.YAML, plan)
@@ -337,6 +397,79 @@ func (m *Manager) Start(ctx context.Context, test model.Test, req model.StartRun
 		go m.execute(runCtx, ar, sc, exec, closeExec, feeder)
 	}
 	return run, nil
+}
+
+// applyEnvironment rewrites test.YAML for the environment the run asks for
+// (name, or the default one) and returns its name and the auth profile
+// Target of it. Without an environment configuration it does nothing and
+// returns "" and the zero Target.
+func (m *Manager) applyEnvironment(ctx context.Context, test *model.Test, name string) (string, authprofile.Target, error) {
+	if m.environments == nil {
+		if name != "" || scenario.UsesEnv([]byte(test.YAML)) {
+			return "", authprofile.Target{}, &ValidationError{Details: []string{"environment: environments are not available on this server"}}
+		}
+		return "", authprofile.Target{}, nil
+	}
+	cfg, err := m.environments(ctx)
+	if err != nil {
+		return "", authprofile.Target{}, fmt.Errorf("runner: environments: %w", err)
+	}
+	env, err := environ.Resolve(cfg, name)
+	if err == nil {
+		var r environ.Result
+		if r, err = environ.ApplyResult(test.YAML, cfg, env); err == nil {
+			test.YAML = r.YAML
+			return env.Name, authprofile.TargetFor(cfg, env, r.UseTopProfile()), nil
+		}
+	}
+	var ee *environ.Error
+	if errors.As(err, &ee) {
+		details := make([]string, len(ee.Details))
+		for i, d := range ee.Details {
+			details[i] = fmt.Sprintf("environment %s: %s", ee.Env, d)
+		}
+		return "", authprofile.Target{}, &ValidationError{Details: details}
+	}
+	return "", authprofile.Target{}, err
+}
+
+// ErrProfileNotFound is wrapped by AuthProfiles.Source for an unknown
+// profile name.
+var ErrProfileNotFound = executor.ErrAuthProfileNotFound
+
+// profileLogin resolves sc's auth profile and logs in (or reuses the
+// cached login). It returns nil, nil, nil for scenarios without one.
+func (m *Manager) profileLogin(ctx context.Context, sc *scenario.Scenario, env authprofile.Target) (executor.AuthSource, *executor.AuthGrant, error) {
+	a := sc.Auth
+	if a == nil || a.Type != scenario.AuthProfileType {
+		return nil, nil, nil
+	}
+	src, err := m.profileSource(ctx, a.Profile, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	lctx, cancel := context.WithTimeout(ctx, AuthLoginTimeout)
+	defer cancel()
+	g, err := src.Grant(lctx)
+	if err != nil {
+		return nil, nil, &ValidationError{Details: []string{fmt.Sprintf("auth.profile: %q could not log in: %v", a.Profile, err)}}
+	}
+	return src, g, nil
+}
+
+// profileSource looks a profile up; unknown names are validation errors.
+func (m *Manager) profileSource(ctx context.Context, name string, env authprofile.Target) (executor.AuthSource, error) {
+	if m.authProfiles == nil {
+		return nil, &ValidationError{Details: []string{"auth.profile: auth profiles are not available on this server"}}
+	}
+	src, err := m.authProfiles.Source(ctx, name, env)
+	switch {
+	case errors.Is(err, ErrProfileNotFound):
+		return nil, &ValidationError{Details: []string{fmt.Sprintf("auth.profile: unknown auth profile %q (Settings › Auth profiles)", name)}}
+	case err != nil:
+		return nil, &ValidationError{Details: []string{"auth.profile: " + err.Error()}}
+	}
+	return src, nil
 }
 
 // loadFeeder returns the data feeder for sc. A data file is fetched from

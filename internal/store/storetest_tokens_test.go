@@ -129,3 +129,38 @@ func testStartedBy(t *testing.T, s Store) {
 		t.Fatalf("GetSuiteRun = %+v, %v", got2, err)
 	}
 }
+
+// The environment is recorded when the run is created and kept by
+// UpdateRun, in every way a run is read.
+func testRunEnvironment(t *testing.T, s Store) {
+	c := ctx(t)
+	tst := mustTest(t, s, "run-env")
+	run, err := s.CreateRun(c, model.Run{TestID: tst.ID, Status: model.RunRunning, Environment: "dev"})
+	if err != nil || run.Environment != "dev" {
+		t.Fatalf("CreateRun = %+v, %v", run, err)
+	}
+	run.Status = model.RunPassed
+	run.Environment = "other"
+	if err := s.UpdateRun(c, run); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetRun(c, run.ID)
+	if err != nil || got.Environment != "dev" {
+		t.Fatalf("GetRun = %+v, %v; want environment kept", got, err)
+	}
+	if list, _ := s.ListRuns(c, RunFilter{}); len(list) != 1 || list[0].Environment != "dev" {
+		t.Fatalf("ListRuns = %+v", list)
+	}
+	if tests, _ := s.ListTests(c); len(tests) != 1 || tests[0].LastRun == nil || tests[0].LastRun.Environment != "dev" {
+		t.Fatalf("ListTests last run = %+v", tests)
+	}
+	since, err := s.RunsSince(c, run.StartedAt.Add(-time.Hour))
+	if err != nil || len(since) != 1 || since[0].Environment != "dev" {
+		t.Fatalf("RunsSince = %+v, %v", since, err)
+	}
+	// A run without one keeps "".
+	plain, err := s.CreateRun(c, model.Run{TestID: tst.ID, Status: model.RunRunning})
+	if err != nil || plain.Environment != "" {
+		t.Fatalf("CreateRun without environment = %+v, %v", plain, err)
+	}
+}

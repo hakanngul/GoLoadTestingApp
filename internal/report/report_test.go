@@ -185,6 +185,26 @@ func newTest(t *testing.T, st store.Store, name string) model.Test {
 	return tt
 }
 
+func TestDefaultWindowIsFull(t *testing.T) {
+	if Default != (WindowSpec{Kind: model.WindowFull}) {
+		t.Fatalf("Default = %+v, want the whole run", Default)
+	}
+	if Steady.Kind != model.WindowSteady {
+		t.Fatalf("Steady = %+v", Steady)
+	}
+	st := store.NewMemory()
+	tt := newTest(t, st, "default")
+	run, _, _ := seedRun(t, st, tt.ID, 1, "v1")
+	rp := New(st)
+	def, err := rp.RunReport(context.Background(), run.ID, Default, DefaultTolerance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def.Window != (model.Window{Kind: model.WindowFull, From: 0, To: 40}) || def.Summary.Requests != 2200 {
+		t.Fatalf("default report = window %+v, requests %d", def.Window, def.Summary.Requests)
+	}
+}
+
 func TestRunReportExactAggregation(t *testing.T) {
 	st := store.NewMemory()
 	tt := newTest(t, st, "agg")

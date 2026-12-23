@@ -2,6 +2,7 @@
 // the grouped failures of a finished run. No React here so `pnpm test` can
 // import them directly.
 import { ERROR_GROUP_OTHER, type ErrorGroup, type LiveStats, type Summary } from '../api/types.ts';
+import { t } from '../i18n/index.ts';
 
 export const AGGREGATED = 'Aggregated';
 
@@ -110,7 +111,7 @@ export function increasedFails(prev: ReadonlyMap<string, number>, rows: StatRow[
 
 /** Human status of an error group / sample: 0 is a transport error or timeout. */
 export function errorStatusLabel(status: number): string {
-  return status === 0 ? 'network/timeout' : String(status);
+  return status === 0 ? t('runs:failures.network') : String(status);
 }
 
 /** Tone class of a status (5xx / transport = bad, rest = warn). */
@@ -203,14 +204,14 @@ export function newGroupKeys(prev: ReadonlySet<string>, groups: readonly ErrorGr
 /** "4s ago", "2m 05s ago", "1h 3m ago" — precise enough for a live table. */
 export function fmtAgo(iso: string | undefined | null, now: number): string {
   if (!iso) return '—';
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return '—';
-  const d = Math.max(0, Math.floor((now - t) / 1000));
-  if (d < 1) return 'now';
-  if (d < 60) return `${d}s ago`;
-  if (d < 3600) return `${Math.floor(d / 60)}m ${String(d % 60).padStart(2, '0')}s ago`;
-  if (d < 86400) return `${Math.floor(d / 3600)}h ${Math.floor((d % 3600) / 60)}m ago`;
-  return `${Math.floor(d / 86400)}d ago`;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '—';
+  const d = Math.max(0, Math.floor((now - ts) / 1000));
+  if (d < 1) return t('runs:failures.agoNow');
+  if (d < 60) return t('runs:failures.agoSeconds', { n: d });
+  if (d < 3600) return t('runs:failures.agoMinutes', { m: Math.floor(d / 60), s: String(d % 60).padStart(2, '0') });
+  if (d < 86400) return t('runs:failures.agoHours', { h: Math.floor(d / 3600), m: Math.floor((d % 3600) / 60) });
+  return t('runs:failures.agoDays', { n: Math.floor(d / 86400) });
 }
 
 /**
@@ -220,13 +221,13 @@ export function fmtAgo(iso: string | undefined | null, now: number): string {
  */
 export function fmtRunOffset(iso: string | undefined | null, startedAt: string): string {
   if (!iso) return '—';
-  const t = Date.parse(iso);
+  const ts = Date.parse(iso);
   const s = Date.parse(startedAt);
-  if (!Number.isFinite(t) || !Number.isFinite(s)) return '—';
-  const d = Math.max(0, Math.floor((t - s) / 1000));
+  if (!Number.isFinite(ts) || !Number.isFinite(s)) return '—';
+  const d = Math.max(0, Math.floor((ts - s) / 1000));
   const h = Math.floor(d / 3600);
   const m = Math.floor((d % 3600) / 60);
-  if (d < 60) return `+${d}s`;
+  if (d < 60) return t('runs:failures.offsetSeconds', { n: d });
   const sec = String(d % 60).padStart(2, '0');
   return h > 0 ? `+${h}:${String(m).padStart(2, '0')}:${sec}` : `+${m}:${sec}`;
 }

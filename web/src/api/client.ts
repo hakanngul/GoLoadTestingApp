@@ -1,6 +1,28 @@
 import type {
   APIErrorBody,
+  AuthProfileRequest,
+  AuthProfileTryResult,
+  AuthProfileView,
+  CapacityReport,
+  CleanupRequest,
+  CleanupResult,
+  CleanupSummary,
+  EnvironmentConfig,
+  EnvironmentConfigPut,
+  ImportOptions,
+  ImportReport,
+  Appearance,
+  AuditEntry,
+  RetentionPreview,
+  Settings,
+  UpdateSettingsRequest,
   APIToken,
+  RegisterRequest,
+  SessionResponse,
+  UpdateProfileRequest,
+  CreateUserRequest,
+  UpdateUserRequest,
+  User,
   CreateTokenRequest,
   CreateTokenResponse,
   Me,
@@ -13,6 +35,7 @@ import type {
   NotificationChannel,
   NotificationRequest,
   NotificationTestResult,
+  NotifyTarget,
   Overview,
   Run,
   RunReport,
@@ -34,6 +57,9 @@ import type {
   Worker,
 } from './types';
 import { forbiddenMessage } from '../lib/tokens';
+import { getLang, t } from '../i18n/index.ts';
+import { trServer } from '../i18n/server.ts';
+import { exportFilename } from '../lib/cleanup';
 import { windowParams, type WindowSel } from '../lib/report';
 
 export const TOKEN_KEY = 'goload.token';
@@ -114,7 +140,8 @@ async function request<T>(
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    ...(opts.token !== undefined ? { Authorization: `Bearer ${opts.token}` } : authHeaders()),
+    // token '' = send no credentials (public account routes).
+    ...(opts.token !== undefined ? (opts.token ? { Authorization: `Bearer ${opts.token}` } : {}) : authHeaders()),
   };
   let payload: BodyInit | undefined;
   if (raw !== undefined) {
@@ -152,6 +179,9 @@ async function request<T>(
 
 const enc = encodeURIComponent;
 
+/** "?environment=name" for a non-empty environment, else "". */
+const envQuery = (env?: string) => (env ? `?environment=${enc(env)}` : '');
+
 export const api = {
   health: () => request<Health>('GET', '/api/health'),
 
@@ -160,6 +190,31 @@ export const api = {
     request<unknown>('GET', '/api/tests', undefined, undefined, { token, quiet401: true }).then(() => undefined),
 
   getMe: () => request<Me>('GET', '/api/me'),
+
+  // ---------- user accounts (public routes answer 401 for bad credentials) ----------
+  login: (email: string, password: string) =>
+    request<SessionResponse>('POST', '/api/auth/login', { email, password }, undefined, { token: '', quiet401: true }),
+  register: (req: RegisterRequest) =>
+    request<SessionResponse>('POST', '/api/auth/register', req, undefined, { token: '', quiet401: true }),
+  forgotQuestion: (email: string) =>
+    request<{ question: string }>('POST', '/api/auth/forgot/question', { email }, undefined, { token: '', quiet401: true }),
+  forgotReset: (email: string, answer: string, newPassword: string) =>
+    request<void>('POST', '/api/auth/forgot/reset', { email, answer, new_password: newPassword }, undefined, {
+      token: '',
+      quiet401: true,
+    }),
+  logout: () => request<void>('POST', '/api/auth/logout', undefined, undefined, { quiet401: true }),
+  updateProfile: (req: UpdateProfileRequest) => request<User>('PUT', '/api/me', req),
+
+  // ---------- user management (superadmin) ----------
+  listUsers: () => request<User[] | null>('GET', '/api/users').then((r) => r ?? []),
+  createUser: (req: CreateUserRequest) => request<User>('POST', '/api/users', req),
+  updateUser: (id: string, req: UpdateUserRequest) => request<User>('PUT', `/api/users/${enc(id)}`, req),
+  setUserPassword: (id: string, password: string) => request<void>('PUT', `/api/users/${enc(id)}/password`, { password }),
+  setUserSecurity: (id: string, question: string, answer: string) =>
+    request<void>('PUT', `/api/users/${enc(id)}/security`, { question, answer }),
+  deleteUser: (id: string) => request<void>('DELETE', `/api/users/${enc(id)}`),
+
   listTokens: () => request<APIToken[] | null>('GET', '/api/tokens').then((r) => r ?? []),
   createToken: (req: CreateTokenRequest) => request<CreateTokenResponse>('POST', '/api/tokens', req),
   deleteToken: (id: string) => request<void>('DELETE', `/api/tokens/${enc(id)}`),
@@ -177,8 +232,12 @@ export const api = {
   validate: (yaml: string, testId?: string) =>
     request<ValidateResult>('POST', '/api/validate', testId ? { yaml, test_id: testId } : { yaml }),
   /** "Test request": one iteration of the (possibly unsaved) scenario. */
-  tryRequest: (yaml: string, testId?: string) =>
-    request<TryResult>('POST', '/api/tests/try', testId ? { yaml, test_id: testId } : { yaml }),
+  tryRequest: (yaml: string, testId?: string, environment?: string) =>
+    request<TryResult>('POST', '/api/tests/try', {
+      yaml,
+      ...(testId ? { test_id: testId } : {}),
+      ...(environment ? { environment } : {}),
+    }),
 
   startRun: (testId: string, req: StartRunRequest) =>
     request<Run>('POST', `/api/tests/${enc(testId)}/runs`, req),
@@ -221,6 +280,8 @@ export const api = {
   setBaseline: (testId: string, runId: string) =>
     request<Test>('PUT', `/api/tests/${enc(testId)}/baseline`, { run_id: runId }),
   overview: (days = 30) => request<Overview>('GET', `/api/reports/overview?days=${days}`),
+  capacity: (from: string, to: string) =>
+    request<CapacityReport>('GET', `/api/reports/capacity?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
 
   // ---------- schedules ----------
   listSchedules: (testId?: string) =>
@@ -245,12 +306,55 @@ export const api = {
   getSuiteRun: (id: string) => request<SuiteRun>('GET', `/api/suite-runs/${enc(id)}`),
   stopSuiteRun: (id: string) => request<void>('POST', `/api/suite-runs/${enc(id)}/stop`),
 
+  // ---------- settings ----------
+  getAppearance: () => request<Appearance>('GET', '/api/appearance'),
+  getSettings: () => request<Settings>('GET', '/api/settings'),
+  updateSettings: (req: UpdateSettingsRequest) => request<Settings>('PUT', '/api/settings', req),
+  previewRetention: (value: string) =>
+    request<RetentionPreview>('GET', `/api/settings/retention-preview?value=${encodeURIComponent(value)}`),
+  listAudit: (limit: number, offset: number) =>
+    request<AuditEntry[] | null>('GET', `/api/audit?limit=${limit}&offset=${offset}`).then((r) => r ?? []),
+
   // ---------- notifications ----------
   listNotifications: () => request<NotificationChannel[] | null>('GET', '/api/notifications').then((r) => r ?? []),
   createNotification: (req: NotificationRequest) => request<NotificationChannel>('POST', '/api/notifications', req),
   updateNotification: (id: string, req: NotificationRequest) => request<NotificationChannel>('PUT', `/api/notifications/${enc(id)}`, req),
   deleteNotification: (id: string) => request<void>('DELETE', `/api/notifications/${enc(id)}`),
   testNotification: (id: string) => request<NotificationTestResult>('POST', `/api/notifications/${enc(id)}/test`),
+  notifyTargets: () => request<NotifyTarget[] | null>('GET', '/api/notify-targets').then((r) => r ?? []),
+  sendRun: (runId: string, channelId: string) => request<void>('POST', `/api/runs/${enc(runId)}/notify`, { channel_id: channelId }),
+
+  // ---------- auth profiles (read: any scope; changes: admin) ----------
+  listAuthProfiles: () => request<AuthProfileView[] | null>('GET', '/api/auth-profiles').then((r) => r ?? []),
+  getAuthProfile: (id: string) => request<AuthProfileView>('GET', `/api/auth-profiles/${enc(id)}`),
+  createAuthProfile: (req: AuthProfileRequest) => request<AuthProfileView>('POST', '/api/auth-profiles', req),
+  updateAuthProfile: (id: string, req: AuthProfileRequest) => request<AuthProfileView>('PUT', `/api/auth-profiles/${enc(id)}`, req),
+  deleteAuthProfile: (id: string) => request<void>('DELETE', `/api/auth-profiles/${enc(id)}`),
+
+  // ---------- environments (read: any scope; changes: admin) ----------
+  getEnvironments: () => request<EnvironmentConfig>('GET', '/api/environments'),
+  /** Saves the whole configuration; the derived hosts / profiles of each environment are not sent. */
+  putEnvironments: (cfg: EnvironmentConfig | EnvironmentConfigPut) =>
+    request<EnvironmentConfig>('PUT', '/api/environments', {
+      version: cfg.version,
+      default: cfg.default,
+      variables: cfg.variables,
+      environments: cfg.environments.map((e) => {
+        const { hosts: _hosts, profiles: _profiles, ...rest } = e as typeof e & { hosts?: unknown; profiles?: unknown };
+        return rest;
+      }),
+    }),
+  /** Logs in now with the stored profile in env (empty = the base environment); a failed login is still a 200 with ok: false. */
+  testAuthProfile: (id: string, env?: string) =>
+    request<AuthProfileTryResult>('POST', `/api/auth-profiles/${enc(id)}/test${envQuery(env)}`),
+  /** Drops the cached login of env; without env the logins of every environment. */
+  forgetAuthProfile: (id: string, env?: string) =>
+    request<AuthProfileView>('POST', `/api/auth-profiles/${enc(id)}/forget${envQuery(env)}`),
+
+  // ---------- data cleanup (superadmin) ----------
+  cleanupSummary: () => request<CleanupSummary>('GET', '/api/admin/cleanup/summary'),
+  /** With `dry_run: true` nothing is deleted and the result says what would go. */
+  cleanup: (req: CleanupRequest) => request<CleanupResult>('POST', '/api/admin/cleanup', req),
 };
 
 // ---------- downloads ----------
@@ -261,6 +365,8 @@ export const exportUrls = {
     `/api/runs/${enc(id)}/report.html${w ? `?${windowParams(w).toString()}` : ''}`,
   csv: (id: string) => `/api/runs/${enc(id)}/export.csv`,
   json: (id: string) => `/api/runs/${enc(id)}/export.json`,
+  /** ZIP of tests (scenarios, files, suites, schedules); no ids = every test. */
+  tests: (ids: string[] = []) => `/api/admin/export${ids.length > 0 ? `?tests=${ids.map(enc).join(',')}` : ''}`,
 };
 
 function filenameFrom(res: Response, fallback: string): string {
@@ -289,6 +395,21 @@ export function saveBlob(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }
 
+/** Builds the APIError of a non-2xx response (and tells the auth gate about a 401). */
+async function responseError(res: Response): Promise<APIError> {
+  let msg = `${res.status} ${res.statusText}`;
+  let details: string[] = [];
+  try {
+    const b = (await res.json()) as Partial<APIErrorBody>;
+    if (b && typeof b.error === 'string') msg = b.error;
+    if (b && Array.isArray(b.details)) details = b.details;
+  } catch {
+    /* non-JSON */
+  }
+  if (res.status === 401) notifyUnauthorized();
+  return new APIError(res.status, msg, details);
+}
+
 /**
  * Downloads an API file. Without a stored token a plain link is enough; with
  * one the file is fetched with the Authorization header (a link cannot send
@@ -311,18 +432,49 @@ export async function download(url: string, fallbackName: string): Promise<void>
   } catch (e) {
     throw new APIError(0, `Network error: ${(e as Error).message}`);
   }
-  if (!res.ok) {
-    let msg = `${res.status} ${res.statusText}`;
-    try {
-      const b = (await res.json()) as Partial<APIErrorBody>;
-      if (b && typeof b.error === 'string') msg = b.error;
-    } catch {
-      /* non-JSON */
-    }
-    if (res.status === 401) notifyUnauthorized();
-    throw new APIError(res.status, msg);
-  }
+  if (!res.ok) throw await responseError(res);
   saveBlob(await res.blob(), filenameFrom(res, fallbackName));
+}
+
+/**
+ * Exports tests as a ZIP that also carries the auth profile passwords,
+ * encrypted with `passphrase` (POST /api/admin/export). No ids = every test.
+ */
+export async function exportWithSecrets(tests: string[], passphrase: string, fallbackName: string = exportFilename()): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch('/api/admin/export', {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tests, passphrase }),
+    });
+  } catch (e) {
+    throw new APIError(0, `Network error: ${(e as Error).message}`);
+  }
+  if (!res.ok) throw await responseError(res);
+  saveBlob(await res.blob(), filenameFrom(res, fallbackName));
+}
+
+/** Uploads an export ZIP (POST /api/admin/import); `mode: 'preview'` writes nothing. */
+export async function importZip(file: File | Blob, opts: ImportOptions): Promise<ImportReport> {
+  const form = new FormData();
+  form.append('file', file);
+  if (opts.passphrase) form.append('passphrase', opts.passphrase);
+  form.append('mode', opts.mode);
+  form.append('on_conflict', opts.onConflict);
+  let res: Response;
+  try {
+    // No Content-Type: the browser adds the multipart boundary itself.
+    res = await fetch('/api/admin/import', {
+      method: 'POST',
+      headers: { Accept: 'application/json', ...authHeaders() },
+      body: form,
+    });
+  } catch (e) {
+    throw new APIError(0, `Network error: ${(e as Error).message}`);
+  }
+  if (!res.ok) throw await responseError(res);
+  return (await res.json()) as ImportReport;
 }
 
 export interface RunStreamHandlers {
@@ -396,7 +548,12 @@ export function subscribeRun(id: string, h: RunStreamHandlers): () => void {
 }
 
 export function errorText(e: unknown): { message: string; details: string[] } {
-  if (e instanceof APIError) return { message: e.status === 403 ? forbiddenMessage(e.message) : e.message, details: e.details };
-  if (e instanceof Error) return { message: e.message, details: [] };
+  if (e instanceof APIError) {
+    // Messages come from the server in English; show them in the UI language.
+    if (e.status === 0 && getLang() === 'tr') return { message: t('common:errors.network'), details: [] };
+    const msg = trServer(e.message);
+    return { message: e.status === 403 ? forbiddenMessage(msg) : msg, details: e.details.map(trServer) };
+  }
+  if (e instanceof Error) return { message: trServer(e.message), details: [] };
   return { message: String(e), details: [] };
 }

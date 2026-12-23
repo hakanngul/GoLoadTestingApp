@@ -116,10 +116,11 @@ func cors(next http.Handler) http.Handler {
 	})
 }
 
-// requireAuth authenticates /api/* requests (except /api/health) and
-// enforces the scope the matched route needs. The master token
-// (Config.AuthToken) is admin; any other bearer secret is looked up as an
-// API token. With auth disabled every request runs as admin. The caller's
+// requireAuth authenticates /api/* requests (except /api/health and the
+// public account routes) and enforces the scope the matched route needs.
+// The master token (Config.AuthToken) is admin; "glt_" secrets are API
+// tokens and "gls_" secrets user sessions (superadmin = admin, member =
+// write). With auth disabled every request runs as admin. The caller's
 // model.Identity is put in the request context.
 func (s *server) requireAuth(next http.Handler) http.Handler {
 	if s.authToken == "" {
@@ -136,6 +137,10 @@ func (s *server) requireAuth(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if _, pattern := s.api.Handler(r); publicRoutes[pattern] {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -164,7 +169,19 @@ func (s *server) requireAuth(next http.Handler) http.Handler {
 				deny(w)
 				return
 			}
-			id = model.Identity{Kind: "token", Name: tok.Name, Scope: tok.Scope}
+			id = model.Identity{Kind: "token", Name: tok.Name, Scope: tokenScope(tok), OwnerID: tok.OwnerID}
+		case s.users != nil && strings.HasPrefix(got, sessionSecretPrefix):
+			uid, ok, err := s.lookupSession(r.Context(), got)
+			if err != nil {
+				s.log.Error("session lookup failed", "error", err)
+				writeError(w, http.StatusInternalServerError, "internal server error")
+				return
+			}
+			if !ok {
+				deny(w)
+				return
+			}
+			id = uid
 		default:
 			deny(w)
 			return
@@ -172,9 +189,12 @@ func (s *server) requireAuth(next http.Handler) http.Handler {
 		// Routes the mux does not know answer 404/405 later; only matched
 		// routes have a scope to enforce.
 		if _, pattern := s.api.Handler(r); pattern != "" {
-			if need := s.scopes[pattern]; !id.Scope.Includes(need) {
-				writeError(w, http.StatusForbidden,
-					fmt.Sprintf("this token has scope %q; %q is needed", id.Scope, need))
+			if need := s.routeNeed(id, pattern); !id.Scope.Includes(need) {
+				msg := fmt.Sprintf("this token has scope %q; %q is needed", id.Scope, need)
+				if id.Kind == "user" {
+					msg = fmt.Sprintf("your role %q cannot do this; %q access is needed", id.User.Role, need)
+				}
+				writeError(w, http.StatusForbidden, msg)
 				return
 			}
 		}

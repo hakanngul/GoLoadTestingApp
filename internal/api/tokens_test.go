@@ -26,6 +26,7 @@ var wantScopes = map[string]model.TokenScope{
 	"POST /api/tests/try":              model.ScopeRun,
 	"POST /api/tests/{id}/runs":        model.ScopeRun,
 	"POST /api/runs/{id}/stop":         model.ScopeRun,
+	"POST /api/runs/{id}/notify":       model.ScopeRun,
 	"POST /api/suites/{id}/runs":       model.ScopeRun,
 	"POST /api/suite-runs/{id}/stop":   model.ScopeRun,
 	"POST /api/schedules/{id}/run-now": model.ScopeRun,
@@ -44,12 +45,36 @@ var wantScopes = map[string]model.TokenScope{
 	"POST /api/suites":                    model.ScopeWrite,
 	"PUT /api/suites/{id}":                model.ScopeWrite,
 	"DELETE /api/suites/{id}":             model.ScopeWrite,
-	"POST /api/notifications":             model.ScopeWrite,
-	"PUT /api/notifications/{id}":         model.ScopeWrite,
-	"DELETE /api/notifications/{id}":      model.ScopeWrite,
-	"POST /api/notifications/{id}/test":   model.ScopeWrite,
+	"POST /api/notifications":             model.ScopeAdmin,
+	"PUT /api/notifications/{id}":         model.ScopeAdmin,
+	"DELETE /api/notifications/{id}":      model.ScopeAdmin,
+	"POST /api/auth-profiles":             model.ScopeAdmin,
+	"PUT /api/environments":               model.ScopeAdmin,
+	"PUT /api/auth-profiles/{id}":         model.ScopeAdmin,
+	"DELETE /api/auth-profiles/{id}":      model.ScopeAdmin,
+	"POST /api/auth-profiles/{id}/test":   model.ScopeAdmin,
+	"POST /api/auth-profiles/{id}/forget": model.ScopeAdmin,
+	"POST /api/notifications/{id}/test":   model.ScopeAdmin,
+	"PUT /api/settings":                   model.ScopeAdmin,
+	"POST /api/admin/cleanup":             model.ScopeAdmin,
+	"POST /api/admin/export":              model.ScopeAdmin,
+	"POST /api/admin/import":              model.ScopeAdmin,
 	"POST /api/tokens":                    model.ScopeAdmin,
 	"DELETE /api/tokens/{id}":             model.ScopeAdmin,
+
+	// Accounts. The first four are public (publicRoutes); their scope is
+	// never checked.
+	"POST /api/auth/register":        model.ScopeWrite,
+	"POST /api/auth/login":           model.ScopeWrite,
+	"POST /api/auth/forgot/question": model.ScopeWrite,
+	"POST /api/auth/forgot/reset":    model.ScopeWrite,
+	"POST /api/auth/logout":          model.ScopeRead,
+	"PUT /api/me":                    model.ScopeWrite,
+	"POST /api/users":                model.ScopeAdmin,
+	"PUT /api/users/{id}":            model.ScopeAdmin,
+	"PUT /api/users/{id}/password":   model.ScopeAdmin,
+	"PUT /api/users/{id}/security":   model.ScopeAdmin,
+	"DELETE /api/users/{id}":         model.ScopeAdmin,
 }
 
 func TestRouteScopes(t *testing.T) {
@@ -68,7 +93,9 @@ func TestRouteScopes(t *testing.T) {
 		method, path, _ := strings.Cut(p, " ")
 		want, listed := wantScopes[p]
 		switch {
-		case path == "/api/tokens" && method == "GET":
+		case p == "GET /api/audit":
+			want = model.ScopeWrite // members: filtered (TestAuditLogMembers)
+		case (path == "/api/tokens" || strings.HasPrefix(path, "/api/users") || isAdminRoute(path)) && method == "GET":
 			want = model.ScopeAdmin
 		case method == "GET" || method == "HEAD":
 			if listed {
@@ -113,7 +140,8 @@ func newTokEnv(t *testing.T, mutate ...func(*Config)) *tokEnv {
 	svc := suite.New(suite.Options{Store: st, Runner: rn, Poll: 5 * time.Millisecond})
 	t.Cleanup(func() { _ = svc.Shutdown(context.Background()) })
 	sch := scheduler.New(scheduler.Options{Store: st, Runner: rn, Suites: svc})
-	cfg := Config{Store: st, Runner: rn, Version: "test", AuthToken: master, Suites: svc, Scheduler: sch}
+	cfg := Config{Store: st, Runner: rn, Version: "test", AuthToken: master, Suites: svc, Scheduler: sch,
+		RegisterDomains: []string{"*"}}
 	for _, m := range mutate {
 		m(&cfg)
 	}
@@ -148,11 +176,11 @@ func (e *tokEnv) mint(t *testing.T, name string, scope model.TokenScope, days in
 
 func TestTokenLifecycle(t *testing.T) {
 	e := newTokEnv(t)
-	res := e.mint(t, "kiro-hakan", model.ScopeRun, 30)
+	res := e.mint(t, "kiro-user", model.ScopeRun, 30)
 	if !strings.HasPrefix(res.Secret, "glt_") || len(res.Secret) != 4+43 {
 		t.Fatalf("secret = %q", res.Secret)
 	}
-	if res.Token.Prefix != res.Secret[:8] || res.Token.Name != "kiro-hakan" || res.Token.Scope != model.ScopeRun ||
+	if res.Token.Prefix != res.Secret[:8] || res.Token.Name != "kiro-user" || res.Token.Scope != model.ScopeRun ||
 		res.Token.ExpiresAt == nil || res.Token.ID == "" {
 		t.Fatalf("token = %+v", res.Token)
 	}
@@ -182,12 +210,12 @@ func TestTokenLifecycle(t *testing.T) {
 	wantAPIError(t, e.as(t, master, "POST", "/api/tokens", model.CreateTokenRequest{Name: strings.Repeat("x", 61), Scope: model.ScopeRead}), 400, "invalid token")
 	wantAPIError(t, e.as(t, master, "POST", "/api/tokens", model.CreateTokenRequest{Name: "ok", Scope: model.ScopeRead, ExpiresInDays: 366}), 400, "invalid token")
 	wantAPIError(t, e.as(t, master, "POST", "/api/tokens", model.CreateTokenRequest{Name: "ok", Scope: model.ScopeRead, ExpiresInDays: -1}), 400, "invalid token")
-	wantAPIError(t, e.as(t, master, "POST", "/api/tokens", model.CreateTokenRequest{Name: "kiro-hakan", Scope: model.ScopeRead}), 409, "already exists")
+	wantAPIError(t, e.as(t, master, "POST", "/api/tokens", model.CreateTokenRequest{Name: "kiro-user", Scope: model.ScopeRead}), 409, "already exists")
 
 	// The token works, and /api/me reports it.
 	rec = e.as(t, res.Secret, "GET", "/api/me", nil)
 	wantStatus(t, rec, 200)
-	if me := decode[model.Identity](t, rec); me.Kind != "token" || me.Name != "kiro-hakan" || me.Scope != model.ScopeRun {
+	if me := decode[model.Identity](t, rec); me.Kind != "token" || me.Name != "kiro-user" || me.Scope != model.ScopeRun {
 		t.Fatalf("me = %+v", me)
 	}
 	rec = e.as(t, master, "GET", "/api/me", nil)
@@ -326,13 +354,13 @@ func TestStartedByAudit(t *testing.T) {
 	e := newTokEnv(t)
 	ctx := context.Background()
 	tst, _ := e.st.CreateTest(ctx, model.Test{Name: "shop", YAML: closedSchedYAML})
-	runTok := e.mint(t, "kiro-hakan", model.ScopeRun, 0).Secret
+	runTok := e.mint(t, "kiro-user", model.ScopeRun, 0).Secret
 
 	// started_by cannot be spoofed through the body.
 	wantStatus(t, e.as(t, runTok, "POST", "/api/tests/"+tst.ID+"/runs", `{"started_by":"admin"}`), 400)
 	rec := e.as(t, runTok, "POST", "/api/tests/"+tst.ID+"/runs", nil)
 	wantStatus(t, rec, 201)
-	if r := decode[model.Run](t, rec); r.StartedBy != "token:kiro-hakan" {
+	if r := decode[model.Run](t, rec); r.StartedBy != "token:kiro-user" {
 		t.Fatalf("token run started_by = %q", r.StartedBy)
 	}
 	rec = e.as(t, master, "POST", "/api/tests/"+tst.ID+"/runs", nil)
@@ -352,7 +380,7 @@ func TestStartedByAudit(t *testing.T) {
 	}
 	rec = e.as(t, runTok, "POST", "/api/suites/"+su.ID+"/runs", nil)
 	wantStatus(t, rec, 201)
-	if sr := decode[model.SuiteRun](t, rec); sr.StartedBy != "token:kiro-hakan" {
+	if sr := decode[model.SuiteRun](t, rec); sr.StartedBy != "token:kiro-user" {
 		t.Fatalf("suite run started_by = %q", sr.StartedBy)
 	}
 
@@ -364,7 +392,7 @@ func TestStartedByAudit(t *testing.T) {
 	}
 	rec = e.as(t, runTok, "POST", "/api/schedules/"+sc.ID+"/run-now", nil)
 	wantStatus(t, rec, 201)
-	if r := decode[model.Run](t, rec); r.StartedBy != "token:kiro-hakan" || r.ScheduleID != sc.ID {
+	if r := decode[model.Run](t, rec); r.StartedBy != "token:kiro-user" || r.ScheduleID != sc.ID {
 		t.Fatalf("run-now run = %+v", r)
 	}
 

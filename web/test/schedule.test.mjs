@@ -14,6 +14,8 @@ import {
   fmtGoDuration,
   fmtInZone,
   fmtRelative,
+  LOAD_MODE_LABEL,
+  LOAD_MODES,
   loadFormFromOverride,
   overrideProfile,
   parseTime,
@@ -180,7 +182,7 @@ test('fieldErrors / errorsFor', () => {
 
 test('describeLoad', async () => {
   const { describeLoad } = await import('../src/lib/schedule.ts');
-  assert.equal(describeLoad(undefined), 'Scenario load');
+  assert.equal(describeLoad(undefined), 'Saved load');
   assert.equal(describeLoad({ mode: 'scale', users: 20 }), 'Peak 20 VUs (scaled)');
   assert.equal(
     describeLoad({ mode: 'profile', rate: 50, ramp_up_ms: 30000, hold_ms: 600000, ramp_down_ms: 10000 }),
@@ -198,7 +200,7 @@ test('suite schedule helpers', async () => {
   assert.deepEqual(targetFields('suite', 't1', 's1'), { suite_id: 's1' });
   assert.deepEqual(targetFields('test', 't1', 's1'), { test_id: 't1' });
   assert.equal(describeScheduleLoad({ suite_id: 's1' }), 'Per test in the suite');
-  assert.equal(describeScheduleLoad({}), 'Scenario load');
+  assert.equal(describeScheduleLoad({}), 'Saved load');
   assert.equal(describeScheduleLoad({ load: { mode: 'scale', users: 20 } }), 'Peak 20 VUs (scaled)');
   assert.deepEqual(lastRunLink({ suite_id: 's1', last_run_id: 'r1', last_status: 'started' }), {
     to: '/suite-runs/r1',
@@ -209,4 +211,14 @@ test('suite schedule helpers', async () => {
   assert.equal(lastRunLink({ suite_id: 's1', last_status: 'started' }), null);
   assert.equal(runNowPath({ id: 'r9' }), '/runs/r9');
   assert.equal(runNowPath({ suite_run: { id: 'sr9' } }), '/suite-runs/sr9');
+});
+
+test('load mode glossary', () => {
+  assert.deepEqual(LOAD_MODES, [
+    { id: 'keep', label: 'Saved load' },
+    { id: 'scale', label: 'Scale peak' },
+    { id: 'profile', label: 'Ramp & hold' },
+  ]);
+  assert.deepEqual(LOAD_MODE_LABEL, { keep: 'Saved load', scale: 'Scale peak', profile: 'Ramp & hold' });
+  for (const m of LOAD_MODES) assert.equal(LOAD_MODE_LABEL[m.id], m.label);
 });

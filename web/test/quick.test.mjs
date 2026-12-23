@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parse } from 'yaml';
-import { defaultQuick, formToQuick, quickToForm, splitUrl, durFromGo } from '../src/lib/quick.ts';
-import { formToYaml, yamlToForm } from '../src/lib/scenario.ts';
+import { defaultQuick, formToQuick, quickIssues, quickToForm, splitUrl, durFromGo, templateVars } from '../src/lib/quick.ts';
+import { defaultForm, formToYaml, yamlToForm } from '../src/lib/scenario.ts';
 
 const fromYaml = (y) => {
   const { form, error } = yamlToForm(y);
@@ -206,4 +206,47 @@ steps: [{name: s, method: GET, path: /a}]
   assert.ok(reasons(ok + 'data: {file: u.csv}\n').some((r) => /CSV/.test(r)));
   assert.ok(reasons(ok + 'auth: {type: basic, username: a, password: b}\n').some((r) => /basic/.test(r)));
   assert.deepEqual(reasons(ok + 'auth: {type: bearer, token: t}\n'), []);
+});
+
+test('a new Advanced test starts with the same load as a new Quick test', () => {
+  const advanced = defaultForm().load;
+  const quick = quickToForm({ ...defaultQuick(), url: 'https://h.test/x' }).load;
+  assert.deepEqual(advanced, quick);
+});
+
+test('splitUrl accepts {{env.KEY}} as the base and keeps path and query', () => {
+  assert.deepEqual(splitUrl('{{env.api}}/v1/products?page=1'), { base: '{{env.api}}', path: '/v1/products?page=1', ok: true });
+  assert.deepEqual(splitUrl('{{env.api}}'), { base: '{{env.api}}', path: '/', ok: true });
+  assert.deepEqual(splitUrl('{{env.api}}?x=1'), { base: '{{env.api}}', path: '/?x=1', ok: true });
+  assert.deepEqual(splitUrl('{{ env.api }}/x'), { base: '{{ env.api }}', path: '/x', ok: true });
+  assert.equal(splitUrl('{{env.api}}v1').ok, false, 'no separator between the address and the path');
+  assert.equal(splitUrl('{{token}}/x').ok, false, 'only env references stand for an address');
+  // The base of the scenario is kept when the URL still starts with it.
+  assert.deepEqual(splitUrl('{{env.api}}/v2/x', '{{env.api}}/v2'), { base: '{{env.api}}/v2', path: '/x', ok: true });
+  assert.equal(quickIssues({ ...defaultQuick(), url: '{{env.api}}/v1/products?page=1' }).url, undefined);
+  assert.ok(quickIssues({ ...defaultQuick(), url: 'api/v1' }).url);
+});
+
+test('a {{env.KEY}} URL round-trips quick -> YAML -> form -> quick', () => {
+  const q = { ...defaultQuick(), name: 'products', url: '{{env.api}}/v1/products?page=1' };
+  const f = quickToForm(q);
+  assert.equal(f.target.base_url, '{{env.api}}');
+  assert.equal(f.steps[0].path, '/v1/products?page=1');
+  const y = formToYaml(f);
+  assert.equal(parse(y).target.base_url, '{{env.api}}', 'the YAML keeps the reference as a string');
+  const back = formToQuick(fromYaml(y));
+  assert.deepEqual(back.reasons, []);
+  assert.equal(back.quick.url, '{{env.api}}/v1/products?page=1');
+  // Editing the path keeps the reference as base_url.
+  const f2 = quickToForm({ ...back.quick, url: '{{env.api}}/v2/items' }, fromYaml(y));
+  assert.equal(f2.target.base_url, '{{env.api}}');
+  assert.equal(f2.steps[0].path, '/v2/items');
+  // A real address typed over it still works.
+  assert.equal(quickToForm({ ...back.quick, url: 'https://x.test/p' }, fromYaml(y)).target.base_url, 'https://x.test');
+});
+
+test('{{env.KEY}} in a login body is not a CSV column', () => {
+  assert.deepEqual(templateVars('{"u":"{{username}}","t":"{{env.tenant}}","p":"{{password}}"}'), ['username', 'password']);
+  assert.deepEqual(templateVars('{"t":"{{ env.tenant }}"}'), []);
+  assert.deepEqual(templateVars('{{env.a}} {{b.c}}'), ['b.c']);
 });
