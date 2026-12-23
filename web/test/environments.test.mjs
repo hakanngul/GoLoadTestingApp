@@ -445,7 +445,7 @@ test('(b) base addresses written in the test map to the environment\'s; others a
   assert.deepEqual(checkEnvironment(yamlOf('https://api.dev.example.com', ['/me']), c, dev).unmappedHosts, []);
   // Unknown hosts are listed once, sorted, lower-case.
   const y = yamlOf('https://Gateway.stage.example.com', ['https://catalog.stage.example.com/a', 'https://gateway.stage.example.com/b', 'https://api.stage.example.com/c']);
-  assert.deepEqual(checkEnvironment(y, c, dev).unmappedHosts, ['gateway.stage.example.com', 'catalog.stage.example.com']);
+  assert.deepEqual(checkEnvironment(y, c, dev).unmappedHosts, ['catalog.stage.example.com', 'gateway.stage.example.com']);
 });
 
 test('(b) matching is case-insensitive, port-aware and scheme-aware; ws follows the https mapping', () => {

@@ -25,7 +25,7 @@ test('applyFix base_url updates the form and the YAML', () => {
   const next = applyFix(f, { kind: 'base_url', step: -1, value: 'https://www.stage.example.com', label: '' });
   assert.equal(next.target.base_url, 'https://www.stage.example.com');
   assert.equal(f.target.base_url, 'https://api.example.test', 'input is not mutated');
-  assert.match(formToYaml(next), /base_url: https:\/\/www\.stageexample\.de/);
+  assert.match(formToYaml(next), /base_url: https:\/\/www\.stage\.example\.com/);
   assert.equal(applyFix(f, { kind: 'base_url', step: -1, value: 'not a url', label: '' }), null);
 });
 

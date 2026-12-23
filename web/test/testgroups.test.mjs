@@ -182,9 +182,9 @@ test('groupTests: packages alphabetically, rows by the remaining name, counts ad
   );
   assert.deepEqual(
     ui.packages[0].rows.map((r) => r.rest),
-    ['Beta', 'Alpha'],
+    ['Alpha', 'Beta'],
   );
-  assert.equal(ui.packages[0].rows[0].item.name, 'UI · Billing · Beta');
+  assert.equal(ui.packages[0].rows[0].item.name, 'UI · Billing · Alpha');
   const api = groups[1];
   // The package-less row comes first, then the packages.
   assert.deepEqual(
@@ -211,7 +211,7 @@ test('groupTests: numbers sort by value', () => {
 
 test('groupTests: no entries, no sections; empty groups never appear', () => {
   assert.deepEqual(groupTests([]), []);
-  const groups = groupTests(filterTests(SAMPLE, 'poker', 'all'));
+  const groups = groupTests(filterTests(SAMPLE, 'gamma', 'all'));
   assert.equal(groups.length, 1);
   assert.equal(groups[0].area, 'UI');
   assert.equal(groups[0].packages.length, 1);
