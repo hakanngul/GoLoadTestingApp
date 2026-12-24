@@ -46,12 +46,12 @@ go run ./examples/go/checkout run checkout   # headless, CI için çıkış kodu
 
 Arayüz için aynı binary `serve` ile başlatılır (ortam değişkenleri `make serve` ile aynıdır); her senaryo Tests sayfasında görünür. Yük profili ve eşikler arayüzden değiştirilebilir, adımlar koddadır. Worker'lar da aynı binary'yi `worker` komutuyla çalıştırmalıdır.
 
-Ayrıca: `goload.OnStart` (kullanıcı başına bir kez login), `goload.Weighted` / `goload.Task` (ağırlıklı görevler) ve `u.WebSocket`. Örnek: `examples/go/shop`. Başka bir projeye eklemek için `go get github.com/hakanngul/GoLoadTestingApp/goload`.
+Ayrıca: `goload.OnStart` / `goload.OnStop` (kullanıcı başına login ve logout), `goload.CSV` (`go:embed` ile gömülen test verisi, `u.Var` ile okunur), `goload.Weighted` / `goload.Task` (ağırlıklı görevler) ve `u.WebSocket`. Örnek: `examples/go/shop`. Başka bir projeye eklemek için `go get github.com/hakanngul/GoLoadTestingApp/goload@v0.1.0`. Sürüm notları: [CHANGELOG.md](CHANGELOG.md).
 
 Bilinen sınırlar:
 
 - Go senaryoları sunucudaki auth profillerini kullanamaz; login'i `OnStart` içinde yapın.
-- Açık modelde (`Rate`) her iterasyon yeni bir kullanıcıdır, `OnStart` her seferinde çalışır.
+- Açık modelde (`Rate`) her iterasyon yeni bir kullanıcıdır, `OnStart` ve `OnStop` her seferinde çalışır. `OnStop` en fazla 10 sn sürebilir.
 - Kapalı modelde sabit `Think` süresi istekleri dalgalar halinde gönderebilir; `ThinkBetween` kullanın.
 - 100'den fazla farklı adım adı `(other)` altında toplanır; id içeren path'lerde `goload.Name` verin.
 

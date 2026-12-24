@@ -80,7 +80,9 @@ func startOffset(spread time.Duration, index int) time.Duration {
 func (e *Engine) vu(ctx context.Context, r *runState, stop <-chan struct{}, index int) {
 	defer r.wg.Done()
 	defer e.vus.Add(-1)
-	iterCtx := protocol.WithSession(r.iterCtx, protocol.NewSession())
+	session := protocol.NewSession()
+	defer session.Close() // before wg.Done: its requests belong to the run
+	iterCtx := protocol.WithSession(r.iterCtx, session)
 	if spread := e.opts.StartSpread; spread > 0 {
 		// The VU counts as running while it waits for its slot.
 		e.active.Add(1)

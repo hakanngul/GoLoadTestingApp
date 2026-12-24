@@ -28,11 +28,14 @@ const (
 	// cannot exhaust memory; later ones are reported together.
 	maxSteps  = 100
 	otherStep = "(other)"
+	// stopTimeout bounds OnStop.
+	stopTimeout = 10 * time.Second
 )
 
 type codeExecutor struct {
 	fn        Func
 	onStart   Func
+	onStop    Func
 	base      string
 	headers   map[string]string
 	timeout   time.Duration
@@ -109,7 +112,11 @@ func (e *codeExecutor) stepName(name string) string {
 func (e *codeExecutor) Iterate(ctx context.Context, vars map[string]string, intended time.Time, sink func(protocol.Result)) {
 	// The session is the virtual user: the engine keeps one per user in the
 	// closed model.
-	ctx, session := protocol.EnsureSession(ctx)
+	session := protocol.SessionFrom(ctx)
+	if session == nil { // open model: this user lives for one iteration
+		ctx, session = protocol.EnsureSession(ctx)
+		defer session.Close()
+	}
 	client, wsClient := e.client, e.wsClient
 	if e.cookies {
 		client.Jar, wsClient.Jar = session, session
@@ -117,14 +124,30 @@ func (e *codeExecutor) Iterate(ctx context.Context, vars map[string]string, inte
 	u := &User{ctx: ctx, e: e, session: session, client: &client, wsClient: &wsClient,
 		vars: vars, intended: intended, sink: sink}
 	defer u.closeSockets()
-	if e.onStart != nil && session.Values[startedKey] == nil {
-		u.run(e.onStart)
-		if u.failed || ctx.Err() != nil {
-			return
+	if session.Values[startedKey] == nil {
+		if e.onStart != nil {
+			u.run(e.onStart)
+			if u.failed || ctx.Err() != nil {
+				return
+			}
 		}
 		u.Store(startedKey, true)
+		if e.onStop != nil {
+			session.OnClose(func() { u.stop() })
+		}
 	}
 	u.run(e.fn)
+}
+
+// stop runs OnStop for the user that u was the first iteration of. The run
+// may already be stopping, so it gets its own deadline.
+func (u *User) stop() {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(u.ctx), stopTimeout)
+	defer cancel()
+	last := *u
+	last.ctx, last.failed, last.sockets, last.vars, last.intended = ctx, false, nil, nil, time.Time{}
+	defer last.closeSockets()
+	last.run(u.e.onStop)
 }
 
 // run calls fn and records its error, unless a request already failed.

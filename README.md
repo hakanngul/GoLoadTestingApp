@@ -14,7 +14,7 @@ A load testing framework for Go with a web UI. Describe how a user behaves in Go
 Requires Go 1.24+. The UI is already built into the module.
 
 ```bash
-go get github.com/hakanngul/GoLoadTestingApp/goload
+go get github.com/hakanngul/GoLoadTestingApp/goload@v0.1.0
 ```
 
 ```go
@@ -48,7 +48,7 @@ To try the examples from a clone:
 
 ```bash
 go run ./examples/go/demotarget       # a local target, in its own terminal
-go run ./examples/go/shop run shop    # login, weighted tasks, WebSocket
+go run ./examples/go/shop run shop    # login, CSV data, weighted tasks, WebSocket
 ```
 
 ## Web UI
@@ -72,12 +72,28 @@ Open http://localhost:8080. Every scenario shows up as a test: edit its load pro
 | Stable report names | `goload.Name("GET /orders/:id")` |
 | Think time | `u.Think`, `u.ThinkBetween` |
 | Log in once per user | `goload.OnStart`, `u.SetHeader`, `u.Store` / `u.Load` (cookies are automatic) |
+| Log out when a user ends | `goload.OnStop` |
+| Test data | `goload.CSV("users.csv", content, goload.Sequential)`, then `u.Var("user")` |
 | Weighted behaviour | `goload.Weighted(goload.Task(9, browse), goload.Task(1, buy))` |
 | WebSocket | `u.WebSocket`, then `Send` / `Expect` |
 | Virtual users (closed model) | `goload.Users(goload.Stage(...))` |
 | Arrival rate (open model) | `goload.Rate(goload.Stage(...))` |
 
 A request fails on a transport error, a status of 400 or above (unless `Expect` says otherwise) or a failed `Check`. Requests to hosts other than the base URL are checked against the server's target allowlist.
+
+### Test data
+
+Embed a CSV file, so that the server and every worker have it wherever the binary runs. Each iteration gets one row (`Sequential`, `Random` or `Unique`; `Unique` ends the run when the rows run out).
+
+```go
+//go:embed users.csv
+var users []byte
+
+goload.Scenario("login", login, goload.BaseURL(url),
+	goload.CSV("users.csv", users, goload.Sequential))
+```
+
+`OnStart` sees the row of the user's first iteration; `OnStop` has no row, so keep what it needs with `u.Store`. The web UI copies the file to the test once; a file you replace there is kept.
 
 ## Distributed load
 
@@ -115,11 +131,15 @@ Go scenario / YAML ─► engine (open or closed model) ─► HTTP / WebSocket 
 
 GoLoad is a young project. The others are mature, with far larger ecosystems and many more protocols; use them when you need that.
 
-## Limits
+## Status and limits
 
-- HTTP and WebSocket only.
+Early release (v0.x): the Go API may still change. See the [changelog](CHANGELOG.md).
+
+- HTTP and WebSocket only; no gRPC.
 - Go scenarios cannot use the server's auth profiles; log in with `OnStart`.
-- In the open model every iteration is a new user, so `OnStart` runs each time.
+- In the open model every iteration is a new user, so `OnStart` and `OnStop` run each time.
+- `OnStop` gets at most 10 seconds.
+- Throughput has not been benchmarked against other tools.
 - More than 100 distinct step names are grouped as `(other)`.
 
 ## Development
