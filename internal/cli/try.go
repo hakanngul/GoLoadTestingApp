@@ -40,7 +40,8 @@ func cmdTry(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "try: expected exactly one scenario file")
 		return exitUsage
 	}
-	sc, err := loadScenario(fs.Arg(0))
+	sc, release, err := loadScenario(fs.Arg(0))
+	defer release()
 	if err != nil {
 		fmt.Fprintf(stderr, "invalid scenario:\n%v\n", err)
 		return exitUsage

@@ -24,6 +24,7 @@ func main() {
 	http.HandleFunc("POST /login", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"token":"demo-token"}`)
 	})
+	http.HandleFunc("POST /logout", func(http.ResponseWriter, *http.Request) {})
 	http.HandleFunc("/chat", func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {

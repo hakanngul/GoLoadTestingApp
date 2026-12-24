@@ -39,6 +39,21 @@ type Session struct {
 	// Values is state a code scenario (package goload) keeps for this
 	// virtual user. Like the Session, one iteration uses it at a time.
 	Values map[string]any
+
+	closers []func()
+}
+
+// OnClose registers f to run when the virtual user ends.
+func (s *Session) OnClose(f func()) { s.closers = append(s.closers, f) }
+
+// Close runs the registered functions once. Whoever created the session calls
+// it when the virtual user is done.
+func (s *Session) Close() {
+	fs := s.closers
+	s.closers = nil
+	for _, f := range fs {
+		f()
+	}
 }
 
 // CookieSet is the cookies one response stored, with the URL they came

@@ -25,6 +25,9 @@ type Scenario struct {
 	Name string
 	YAML string // default test definition
 	New  Factory
+	// DataName and Data are the embedded CSV file, if any.
+	DataName string
+	Data     []byte
 }
 
 var (

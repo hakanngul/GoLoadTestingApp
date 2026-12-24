@@ -1,8 +1,11 @@
 package goload
 
 import (
+	"bytes"
+	"encoding/csv"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -28,6 +31,10 @@ type config struct {
 	stages     []LoadStage
 	maxVUs     int
 	onStart    Func
+	onStop     Func
+	dataName   string
+	data       []byte
+	dataMode   DataMode
 	thresholds []map[string]any
 }
 
@@ -72,6 +79,32 @@ func MaxUsers(n int) Option { return func(c *config) { c.maxVUs = n } }
 // the next one. In the open model (Rate) every iteration is a new user.
 func OnStart(fn Func) Option { return func(c *config) { c.onStart = fn } }
 
+// OnStop runs fn once when a virtual user finishes, e.g. to log out, if the
+// user started successfully. It also runs when the run is stopped, and is
+// given at most 10s. In the open model it runs after every iteration.
+func OnStop(fn Func) Option { return func(c *config) { c.onStop = fn } }
+
+// DataMode says how CSV rows are handed to iterations.
+type DataMode = scenario.DataMode
+
+// Row orders for CSV. Unique ends the run when every row has been used.
+const (
+	Sequential = scenario.DataSequential
+	Random     = scenario.DataRandom
+	Unique     = scenario.DataUnique
+)
+
+// CSV feeds one row to each iteration; read its columns with User.Var. The
+// first line names the columns. Pass the content, usually with go:embed, so
+// that workers and the server have it wherever the binary runs:
+//
+//	//go:embed users.csv
+//	var users []byte
+//	... goload.CSV("users.csv", users, goload.Sequential)
+func CSV(name string, content []byte, mode DataMode) Option {
+	return func(c *config) { c.dataName, c.data, c.dataMode = name, content, mode }
+}
+
 // Threshold fails the run unless metric (e.g. "latency.p95" in ms, or
 // "error_rate" from 0 to 1) compares to value with op (lt, lte, gt, gte).
 func Threshold(metric, op string, value float64) Option {
@@ -106,12 +139,19 @@ func register(name string, fn Func, opts []Option) error {
 	if err != nil {
 		return fmt.Errorf("scenario %q: %w", name, err)
 	}
+	if c.dataName != "" {
+		if err := checkCSV(c.dataName, c.data); err != nil {
+			return fmt.Errorf("scenario %q: %w", name, err)
+		}
+	}
 	return codescn.Register(codescn.Scenario{
-		Name: name,
-		YAML: y,
+		Name:     name,
+		YAML:     y,
+		DataName: c.dataName,
+		Data:     c.data,
 		New: func(sc *scenario.Scenario, o httpx.Options) (protocol.Executor, func(), error) {
 			e := newExecutor(sc, fn, o)
-			e.onStart = c.onStart
+			e.onStart, e.onStop = c.onStart, c.onStop
 			return e, e.close, nil
 		},
 	})
@@ -137,6 +177,9 @@ func (c *config) yaml(name string) (string, error) {
 	if len(c.thresholds) > 0 {
 		doc["thresholds"] = c.thresholds
 	}
+	if c.dataName != "" {
+		doc["data"] = map[string]any{"file": c.dataName, "mode": string(c.dataMode)}
+	}
 	b, err := yaml.Marshal(doc)
 	if err != nil {
 		return "", err
@@ -145,6 +188,21 @@ func (c *config) yaml(name string) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+func checkCSV(name string, content []byte) error {
+	if name != filepath.Base(name) {
+		return fmt.Errorf("CSV name %q must be a plain file name", name)
+	}
+	r := csv.NewReader(bytes.NewReader(content))
+	rows, err := r.ReadAll()
+	if err != nil {
+		return fmt.Errorf("CSV %s: %w", name, err)
+	}
+	if len(rows) < 2 {
+		return fmt.Errorf("CSV %s: needs a header line and at least one row", name)
+	}
+	return nil
 }
 
 // Version is reported by the "version" command. Set it before Main.

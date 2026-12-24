@@ -248,3 +248,47 @@ func TestWebSocket(t *testing.T) {
 		t.Errorf("steps = %v, want %s", got, want)
 	}
 }
+
+func TestOnStopRunsWhenTheUserEndsEvenIfStopped(t *testing.T) {
+	s := target(t)
+	e := newExecutor(&scenario.Scenario{Target: scenario.Target{BaseURL: s.URL}},
+		func(u *User) error { u.Get("/a"); return nil }, httpx.Options{})
+	e.onStop = func(u *User) error { u.Get("/logout"); return nil }
+	defer e.close()
+	var got []string
+	sink := func(r protocol.Result) { got = append(got, r.Step) }
+
+	session := protocol.NewSession()
+	ctx, cancel := context.WithCancel(protocol.WithSession(context.Background(), session))
+	e.Iterate(ctx, nil, time.Time{}, sink)
+	e.Iterate(ctx, nil, time.Time{}, sink)
+	cancel() // the run is stopped
+	session.Close()
+	session.Close()
+	if want := "GET /a,GET /a,GET /logout"; strings.Join(got, ",") != want {
+		t.Errorf("closed model: %v, want %s", got, want)
+	}
+
+	got = nil // open model: no session attached, one user per iteration
+	e.Iterate(context.Background(), nil, time.Time{}, sink)
+	if want := "GET /a,GET /logout"; strings.Join(got, ",") != want {
+		t.Errorf("open model: %v, want %s", got, want)
+	}
+}
+
+func TestCSVDefinition(t *testing.T) {
+	noop := func(*User) error { return nil }
+	base := BaseURL("http://localhost")
+	for name, o := range map[string]Option{
+		"empty": CSV("u.csv", nil, Sequential),
+		"path":  CSV("../u.csv", []byte("a\n1\n"), Sequential),
+		"mode":  CSV("u.csv", []byte("a\n1\n"), "sometimes"),
+	} {
+		if err := register("t-csv-"+name, noop, []Option{base, o}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if err := register("t-csv-ok", noop, []Option{base, CSV("u.csv", []byte("a\n1\n"), Unique)}); err != nil {
+		t.Error(err)
+	}
+}
