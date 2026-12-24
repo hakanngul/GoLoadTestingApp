@@ -25,7 +25,9 @@ vendor/
 
 # Frontend (web/)
 node_modules/
-web/dist/
+# The built UI is committed so that `go get` of package goload works; CI
+# fails when it is out of date (`make ui` rebuilds it).
+!web/dist/
 web/build/
 web/coverage/
 web/screenshots/

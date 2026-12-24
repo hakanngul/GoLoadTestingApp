@@ -109,7 +109,7 @@ func TestSessionContext(t *testing.T) {
 // BenchmarkSession measures the jar's share of one request: building the
 // Cookie header and scanning the response for Set-Cookie.
 func BenchmarkSession(b *testing.B) {
-	u := mustURL(b, "https://shop.test/tr/slot")
+	u := mustURL(b, "https://shop.test/tr/cart")
 	plain := http.Header{"Content-Type": {"text/html"}}
 	run := func(s *Session, explicit string) func(*testing.B) {
 		return func(b *testing.B) {

@@ -113,7 +113,7 @@ tidy:
 	go mod tidy
 
 clean:
-	rm -rf bin web/dist
+	rm -rf bin
 
 # Regenerate gRPC code. Needs protoc + protoc-gen-go + protoc-gen-go-grpc on PATH.
 .PHONY: proto

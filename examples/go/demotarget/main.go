@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func main() {
@@ -18,6 +20,22 @@ func main() {
 		time.Sleep(rand.N(60 * time.Millisecond))
 		w.WriteHeader(http.StatusCreated)
 		fmt.Fprint(w, `{"status":"created"}`)
+	})
+	http.HandleFunc("POST /login", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"token":"demo-token"}`)
+	})
+	http.HandleFunc("/chat", func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		for {
+			typ, msg, err := c.Read(r.Context())
+			if err != nil || c.Write(r.Context(), typ, append([]byte("echo "), msg...)) != nil {
+				return
+			}
+		}
 	})
 	log.Println("demo target on http://localhost:9000")
 	log.Fatal(http.ListenAndServe("127.0.0.1:9000", nil))

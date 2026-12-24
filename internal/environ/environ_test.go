@@ -11,7 +11,7 @@ import (
 )
 
 // A migrated test: hard-codes the stage addresses and the stage profile.
-const stageAPI = `# Converted from locust (a comment mentioning https://api.stage.example.com stays)
+const stageAPI = `# Converted from another tool (a comment mentioning https://api.stage.example.com stays)
 name: API · Catalog · CreateItem
 target:
   base_url: https://api.stage.example.com
@@ -28,7 +28,7 @@ steps:
   headers:
     token: '{{token}}'
     Origin: https://www.stage.example.com
-  body: '{"homeUrl": "https://www.stage.example.com/de/slots", "other": "https://www.stage.example.dev/x"}'
+  body: '{"homeUrl": "https://www.stage.example.com/de/carts", "other": "https://www.stage.example.dev/x"}'
   assert:
   - {type: status, value: "200"}
 - name: socket
@@ -49,8 +49,8 @@ load:
 auth:
   profile: '{{env.member}}'
 steps:
-- name: game
-  path: /v1/Games/{{env.game_id}}?lang={{ env.lang }}
+- name: item
+  path: /v1/items/{{env.item_id}}?lang={{ env.lang }}
   headers:
     Origin: '{{env.web}}'
 `
@@ -62,16 +62,16 @@ func cfg() model.EnvironmentConfig {
 			{Key: "api", Type: model.EnvVarURL},
 			{Key: "web", Type: model.EnvVarURL},
 			{Key: "member", Type: model.EnvVarProfile},
-			{Key: "game_id", Type: model.EnvVarText},
+			{Key: "item_id", Type: model.EnvVarText},
 			{Key: "lang", Type: model.EnvVarText},
 		},
 		Environments: []model.Environment{
 			{Name: "stage", Enabled: true, Base: true, Values: map[string]string{
 				"api": "https://api.stage.example.com", "web": "https://www.stage.example.com",
-				"member": "example-stage-member", "game_id": "95861", "lang": "de"}},
+				"member": "example-stage-member", "item_id": "1001", "lang": "de"}},
 			{Name: "dev", Enabled: true, Values: map[string]string{
 				"api": "https://api.dev.example.com", "web": "https://www.dev.example.com",
-				"member": "example-dev-member", "game_id": "123", "lang": "tr"}},
+				"member": "example-dev-member", "item_id": "123", "lang": "tr"}},
 		},
 	}
 	if d := Validate(&c); len(d) > 0 {
@@ -120,13 +120,13 @@ func TestApplyHardCodedStageTestInDev(t *testing.T) {
 	if st.Headers["Origin"] != "https://www.dev.example.com" || st.Headers["token"] != "{{token}}" {
 		t.Errorf("headers = %v", st.Headers)
 	}
-	if !strings.Contains(st.Body, `"homeUrl": "https://www.dev.example.com/de/slots"`) || !strings.Contains(st.Body, "https://www.stage.example.dev/x") {
+	if !strings.Contains(st.Body, `"homeUrl": "https://www.dev.example.com/de/carts"`) || !strings.Contains(st.Body, "https://www.stage.example.dev/x") {
 		t.Errorf("body = %s", st.Body)
 	}
 	if sc.Steps[1].Path != "wss://api.dev.example.com/hub" {
 		t.Errorf("ws path = %q", sc.Steps[1].Path)
 	}
-	if !strings.Contains(out, "# Converted from locust") {
+	if !strings.Contains(out, "# Converted from another tool") {
 		t.Errorf("comment lost")
 	}
 }
@@ -134,8 +134,8 @@ func TestApplyHardCodedStageTestInDev(t *testing.T) {
 func TestApplyKeyedTestInEveryEnvironment(t *testing.T) {
 	c := cfg()
 	for name, want := range map[string][4]string{
-		"stage": {"https://api.stage.example.com", "example-stage-member", "/v1/Games/95861?lang=de", "https://www.stage.example.com"},
-		"dev":   {"https://api.dev.example.com", "example-dev-member", "/v1/Games/123?lang=tr", "https://www.dev.example.com"},
+		"stage": {"https://api.stage.example.com", "example-stage-member", "/v1/items/1001?lang=de", "https://www.stage.example.com"},
+		"dev":   {"https://api.dev.example.com", "example-dev-member", "/v1/items/123?lang=tr", "https://www.dev.example.com"},
 	} {
 		out, err := Apply(keyed, c, env(t, c, name))
 		if err != nil {
@@ -168,7 +168,7 @@ func TestApplyRefusals(t *testing.T) {
 	dev := env(t, c, "dev")
 
 	// A value missing in dev, an unknown key.
-	y := strings.Replace(keyed, "{{env.game_id}}", "{{env.nope}}", 1)
+	y := strings.Replace(keyed, "{{env.item_id}}", "{{env.nope}}", 1)
 	d := dev
 	d.Values = map[string]string{"api": dev.Values["api"], "web": dev.Values["web"], "member": "example-dev-member"}
 	_, err := Apply(y, c, d)
@@ -182,7 +182,7 @@ func TestApplyRefusals(t *testing.T) {
 	}
 
 	// A hard-coded host that is not an environment address.
-	other := strings.Replace(stageAPI, "https://www.stage.example.com/de/slots", "x", 1)
+	other := strings.Replace(stageAPI, "https://www.stage.example.com/de/carts", "x", 1)
 	other = strings.Replace(other, "Origin: https://www.stage.example.com", "Origin: x", 1)
 	other = strings.Replace(other, "base_url: https://api.stage.example.com", "base_url: https://payments.stage.example.com", 1)
 	if _, err := Apply(other, c, dev); err == nil || !strings.Contains(err.Error(), "payments.stage.example.com is not an address of this environment") {
@@ -292,7 +292,7 @@ func TestDefaults(t *testing.T) {
 	}
 	dev, _ := c.Find("dev")
 	if len(dev.Hosts) != 8 || len(dev.Profiles) != 0 {
-		t.Fatalf("dev: %d hosts, %d profiles; want the 8 of hosts.py and none", len(dev.Hosts), len(dev.Profiles))
+		t.Fatalf("dev: %d hosts, %d profiles; want 8 and none", len(dev.Hosts), len(dev.Profiles))
 	}
 	if p, _ := c.Find("prod"); p.Enabled || len(p.Values) != 0 {
 		t.Fatal("prod must start disabled and empty")

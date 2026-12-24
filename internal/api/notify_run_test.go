@@ -144,7 +144,7 @@ func TestSendRunAndTargets(t *testing.T) {
 func TestRunReportHTMLFunc(t *testing.T) {
 	st := store.NewMemory()
 	ctx := context.Background()
-	tt, _ := st.CreateTest(ctx, model.Test{Name: "Stage - Slots", YAML: rampYAML})
+	tt, _ := st.CreateTest(ctx, model.Test{Name: "Stage - Carts", YAML: rampYAML})
 	run, _ := st.CreateRun(ctx, model.Run{TestID: tt.ID, TestName: tt.Name, Status: model.RunFailed, Error: "<boom>"})
 	name, html, err := RunReportHTML(st)(ctx, run.ID)
 	if err != nil {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { composeName, nameCatalog, nameParts, parseTestName } from '../src/lib/testGroups.ts';
 
 test('nameParts splits the names the migrated tests use', () => {
-  assert.deepEqual(nameParts('API · Customer · Member · Member/Get'), { area: 'API', pkg: 'Customer', name: 'Member · Member/Get' });
+  assert.deepEqual(nameParts('API · Accounts · Profile · Profile/Get'), { area: 'API', pkg: 'Accounts', name: 'Profile · Profile/Get' });
   assert.deepEqual(nameParts('UI · Billing · Alpha'), { area: 'UI', pkg: 'Billing', name: 'Alpha' });
   assert.deepEqual(nameParts('API · Health'), { area: 'API', pkg: '', name: 'Health' });
   assert.deepEqual(nameParts('new-test'), { area: '', pkg: '', name: 'new-test' });

@@ -34,6 +34,12 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - name: ui
         run: cd web && pnpm install --frozen-lockfile && pnpm build
+      - name: committed ui is up to date
+        run: |
+          git add -A web/dist
+          git diff --cached --exit-code --stat web/dist
+      - name: ui tests
+        run: cd web && pnpm test
       - name: gofmt
         run: test -z "$(gofmt -s -l .)"
       - name: vet

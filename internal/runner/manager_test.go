@@ -1040,15 +1040,15 @@ func TestStartWithoutEnvironments(t *testing.T) {
 func TestStartWithEnvKeys(t *testing.T) {
 	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/games/42" {
+		if r.URL.Path == "/items/42" {
 			hits.Add(1)
 		}
 	}))
 	t.Cleanup(srv.Close)
 	cfg := model.EnvironmentConfig{Version: model.EnvironmentConfigVersion, Default: "stage",
-		Variables: []model.EnvVar{{Key: "api", Type: model.EnvVarURL}, {Key: "game", Type: model.EnvVarText}},
+		Variables: []model.EnvVar{{Key: "api", Type: model.EnvVarURL}, {Key: "item", Type: model.EnvVarText}},
 		Environments: []model.Environment{
-			{Name: "stage", Enabled: true, Base: true, Values: map[string]string{"api": srv.URL, "game": "42"}},
+			{Name: "stage", Enabled: true, Base: true, Values: map[string]string{"api": srv.URL, "item": "42"}},
 		}}
 	if d := environ.Validate(&cfg); len(d) > 0 {
 		t.Fatal(d)
@@ -1058,7 +1058,7 @@ func TestStartWithEnvKeys(t *testing.T) {
 	m := newManager(t, st, func(o *Options) {
 		o.Environments = func(context.Context) (model.EnvironmentConfig, error) { return cfg, nil }
 	})
-	y := scenarioYAML("'{{env.api}}'", "300ms", 10, "/games/{{env.game}}", "")
+	y := scenarioYAML("'{{env.api}}'", "300ms", 10, "/items/{{env.item}}", "")
 	run, err := m.Start(context.Background(), testFor(y), model.StartRunRequest{})
 	if err != nil {
 		t.Fatalf("Start: %v", err)

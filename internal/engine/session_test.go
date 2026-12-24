@@ -17,10 +17,10 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
 )
 
-// slotSite reproduces the reported site exactly: GET /tr/slot without the
-// cookie answers "302 Location: /tr/slot" plus Set-Cookie, with the cookie
+// cartSite reproduces the reported site exactly: GET /tr/cart without the
+// cookie answers "302 Location: /tr/cart" plus Set-Cookie, with the cookie
 // 200. Cookie values are distinct, so sharing between users is visible.
-type slotSite struct {
+type cartSite struct {
 	*httptest.Server
 	redirects, pages, issued atomic.Int64
 
@@ -29,11 +29,11 @@ type slotSite struct {
 	unknown int            // pages requested with a cookie nobody was given
 }
 
-func newSlotSite(t *testing.T) *slotSite {
+func newCartSite(t *testing.T) *cartSite {
 	t.Helper()
-	s := &slotSite{perUser: map[string]int{}}
+	s := &cartSite{perUser: map[string]int{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/tr/slot" {
+		if r.URL.Path != "/tr/cart" {
 			http.NotFound(w, r)
 			return
 		}
@@ -44,7 +44,7 @@ func newSlotSite(t *testing.T) *slotSite {
 			s.perUser[v] = 0
 			s.mu.Unlock()
 			http.SetCookie(w, &http.Cookie{Name: "sid", Value: v, Path: "/", HttpOnly: true})
-			w.Header().Set("Location", "/tr/slot")
+			w.Header().Set("Location", "/tr/cart")
 			w.WriteHeader(http.StatusFound)
 			s.redirects.Add(1)
 			return
@@ -57,7 +57,7 @@ func newSlotSite(t *testing.T) *slotSite {
 		}
 		s.mu.Unlock()
 		s.pages.Add(1)
-		fmt.Fprint(w, "<html>slots</html>")
+		fmt.Fprint(w, "<html>carts</html>")
 	}))
 	t.Cleanup(s.Close)
 	return s
@@ -91,16 +91,16 @@ func runScenario(t *testing.T, yaml string) []protocol.Result {
 	return res
 }
 
-func slotYAML(base, target, load string) string {
-	return fmt.Sprintf(`name: slot
+func cartYAML(base, target, load string) string {
+	return fmt.Sprintf(`name: cart
 target:
   base_url: %s
 %s
 load:
 %s
 steps:
-  - name: slot
-    path: /tr/slot
+  - name: cart
+    path: /tr/cart
     think_time: 40ms
 `, base, target, load)
 }
@@ -111,8 +111,8 @@ const (
 )
 
 func TestClosedModelKeepsCookiesPerVU(t *testing.T) {
-	site := newSlotSite(t)
-	res := runScenario(t, slotYAML(site.URL, "", closed3))
+	site := newCartSite(t)
+	res := runScenario(t, cartYAML(site.URL, "", closed3))
 	if len(res) < 9 {
 		t.Fatalf("only %d iterations ran, want several per VU", len(res))
 	}
@@ -142,8 +142,8 @@ func TestClosedModelKeepsCookiesPerVU(t *testing.T) {
 }
 
 func TestOpenModelStartsEveryIterationWithoutCookies(t *testing.T) {
-	site := newSlotSite(t)
-	res := runScenario(t, slotYAML(site.URL, "", open20))
+	site := newCartSite(t)
+	res := runScenario(t, cartYAML(site.URL, "", open20))
 	if len(res) < 8 {
 		t.Fatalf("only %d iterations ran", len(res))
 	}
@@ -166,22 +166,22 @@ func TestOpenModelStartsEveryIterationWithoutCookies(t *testing.T) {
 }
 
 func TestCookiesOffAndRedirectsOff(t *testing.T) {
-	site := newSlotSite(t)
+	site := newCartSite(t)
 	for _, load := range []string{closed3, open20} {
 		// cookies: false: the site redirects forever; reported as a loop.
-		res := runScenario(t, slotYAML(site.URL, "  cookies: false", load))
+		res := runScenario(t, cartYAML(site.URL, "  cookies: false", load))
 		if len(res) == 0 {
 			t.Fatal("no results")
 		}
 		for _, r := range res {
-			if r.Err == nil || r.Status != 302 || !strings.HasPrefix(r.Err.Error(), "redirect loop: /tr/slot → /tr/slot") ||
+			if r.Err == nil || r.Status != 302 || !strings.HasPrefix(r.Err.Error(), "redirect loop: /tr/cart → /tr/cart") ||
 				!strings.Contains(r.Err.Error(), "the server may require cookies") {
 				t.Fatalf("cookies off: %+v", r)
 			}
 		}
 		// follow_redirects: false: the 302 is the result, as before
 		// (closed model: later iterations of a VU hold the cookie).
-		res = runScenario(t, slotYAML(site.URL, "  follow_redirects: false", load))
+		res = runScenario(t, cartYAML(site.URL, "  follow_redirects: false", load))
 		var n302 int
 		for _, r := range res {
 			if r.Err != nil {

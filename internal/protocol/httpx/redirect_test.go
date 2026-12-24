@@ -19,11 +19,11 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
 )
 
-// slotSite reproduces the site of the bug report: a request to /tr/slot
-// without the session cookie is answered with "302 Location: /tr/slot" and
+// cartSite reproduces the site of the bug report: a request to /tr/cart
+// without the session cookie is answered with "302 Location: /tr/cart" and
 // a Set-Cookie; with the cookie it answers 200. Every issued cookie value
 // is distinct.
-type slotSite struct {
+type cartSite struct {
 	*httptest.Server
 	redirects atomic.Int64 // 302s served
 	pages     atomic.Int64 // 200s served
@@ -33,18 +33,18 @@ type slotSite struct {
 	seen map[string]int // cookie value -> 200s served with it
 }
 
-func newSlotSite(t testing.TB) *slotSite {
+func newCartSite(t testing.TB) *cartSite {
 	t.Helper()
-	s := &slotSite{seen: map[string]int{}}
+	s := &cartSite{seen: map[string]int{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/tr/slot" {
+		if r.URL.Path != "/tr/cart" {
 			http.NotFound(w, r)
 			return
 		}
 		c, err := r.Cookie("sid")
 		if err != nil {
 			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "v" + strconv.FormatInt(s.issued.Add(1), 10), Path: "/", HttpOnly: true})
-			w.Header().Set("Location", "/tr/slot")
+			w.Header().Set("Location", "/tr/cart")
 			w.WriteHeader(http.StatusFound)
 			s.redirects.Add(1)
 			return
@@ -53,7 +53,7 @@ func newSlotSite(t testing.TB) *slotSite {
 		s.seen[c.Value]++
 		s.mu.Unlock()
 		s.pages.Add(1)
-		fmt.Fprint(w, "slots")
+		fmt.Fprint(w, "carts")
 	}))
 	t.Cleanup(s.Close)
 	return s
@@ -76,9 +76,9 @@ func runCtx(ctx context.Context, e *Executor) []protocol.Result {
 }
 
 func TestSelfRedirectResolvesWithCookie(t *testing.T) {
-	site := newSlotSite(t)
-	e := newExec(t, site.URL, scenario.Step{Name: "slot", Path: "/tr/slot",
-		Assert: []scenario.Assert{{Type: scenario.AssertStatus, Value: "200"}, {Type: scenario.AssertBodyContains, Value: "slots"}}})
+	site := newCartSite(t)
+	e := newExec(t, site.URL, scenario.Step{Name: "cart", Path: "/tr/cart",
+		Assert: []scenario.Assert{{Type: scenario.AssertStatus, Value: "200"}, {Type: scenario.AssertBodyContains, Value: "carts"}}})
 
 	// One virtual user (a session attached, as the closed model does):
 	// the first iteration is redirected once, later ones are not.
@@ -106,13 +106,13 @@ func TestSelfRedirectResolvesWithCookie(t *testing.T) {
 }
 
 func TestCookiesDisabledReportsLoop(t *testing.T) {
-	site := newSlotSite(t)
+	site := newCartSite(t)
 	sc := &scenario.Scenario{
 		Target: scenario.Target{BaseURL: site.URL, Cookies: boolp(false)},
-		Steps:  []scenario.Step{{Name: "slot", Path: "/tr/slot"}},
+		Steps:  []scenario.Step{{Name: "cart", Path: "/tr/cart"}},
 	}
 	r := run(newExecSc(t, sc, Options{}), nil)
-	want := "redirect loop: /tr/slot → /tr/slot (the server may require cookies, which target.cookies: false disables)"
+	want := "redirect loop: /tr/cart → /tr/cart (the server may require cookies, which target.cookies: false disables)"
 	if len(r) != 1 || r[0].Err == nil || r[0].Err.Error() != want || r[0].Status != 302 {
 		t.Fatalf("res = %+v\nwant %q", r, want)
 	}
@@ -124,7 +124,7 @@ func TestCookiesDisabledReportsLoop(t *testing.T) {
 	sc.Steps[0].FollowRedirects = boolp(false)
 	sc.Steps[0].Assert = []scenario.Assert{{Type: scenario.AssertStatus, Value: "200"}}
 	r = run(newExecSc(t, sc, Options{}), nil)
-	if want := "assert status: got 302, want eq 200 (redirects to " + site.URL + "/tr/slot)"; r[0].Err == nil || r[0].Err.Error() != want || r[0].Status != 302 {
+	if want := "assert status: got 302, want eq 200 (redirects to " + site.URL + "/tr/cart)"; r[0].Err == nil || r[0].Err.Error() != want || r[0].Status != 302 {
 		t.Fatalf("res = %+v\nwant %q", r, want)
 	}
 }
@@ -459,22 +459,22 @@ func TestDefaultUserAgent(t *testing.T) {
 }
 
 func TestTraceRecordsHops(t *testing.T) {
-	site := newSlotSite(t)
+	site := newCartSite(t)
 	var traces []*Trace
-	sc := &scenario.Scenario{Target: scenario.Target{BaseURL: site.URL}, Steps: []scenario.Step{{Name: "slot", Path: "/tr/slot"}}}
+	sc := &scenario.Scenario{Target: scenario.Target{BaseURL: site.URL}, Steps: []scenario.Step{{Name: "cart", Path: "/tr/cart"}}}
 	e := newExecSc(t, sc, Options{Trace: func(tr *Trace) { traces = append(traces, tr) }})
 	if r := run(e, nil); !r[0].OK() {
 		t.Fatalf("res = %+v", r)
 	}
 	tr := traces[0]
-	if tr.Status != 200 || tr.URL != site.URL+"/tr/slot" || tr.FinalURL != site.URL+"/tr/slot" || tr.Location != "" || string(tr.Body) != "slots" {
+	if tr.Status != 200 || tr.URL != site.URL+"/tr/cart" || tr.FinalURL != site.URL+"/tr/cart" || tr.Location != "" || string(tr.Body) != "carts" {
 		t.Errorf("trace = %+v", tr)
 	}
 	if len(tr.Hops) != 1 {
 		t.Fatalf("hops = %+v", tr.Hops)
 	}
 	h := tr.Hops[0]
-	if h.Status != 302 || h.Method != "GET" || h.URL != site.URL+"/tr/slot" || h.Location != site.URL+"/tr/slot" ||
+	if h.Status != 302 || h.Method != "GET" || h.URL != site.URL+"/tr/cart" || h.Location != site.URL+"/tr/cart" ||
 		len(h.CookiesSent) != 0 || len(h.CookiesSet) != 1 || h.CookiesSet[0] != "sid" {
 		t.Errorf("hop = %+v", h)
 	}
@@ -491,8 +491,8 @@ func TestTraceRecordsHops(t *testing.T) {
 // TestNoJarSharingBetweenVUs runs many virtual users concurrently through
 // one Executor (run with -race): each must keep its own cookie.
 func TestNoJarSharingBetweenVUs(t *testing.T) {
-	site := newSlotSite(t)
-	e := newExec(t, site.URL, scenario.Step{Name: "slot", Path: "/tr/slot"})
+	site := newCartSite(t)
+	e := newExec(t, site.URL, scenario.Step{Name: "cart", Path: "/tr/cart"})
 	const vus, iters = 64, 20
 	var wg sync.WaitGroup
 	var failed atomic.Int64

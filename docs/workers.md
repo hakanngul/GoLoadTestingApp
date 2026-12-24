@@ -166,7 +166,7 @@ WantedBy=multi-user.target
 ### AWS, created per run
 
 The master can also launch spot workers for each run and terminate them
-afterwards (`GOLOAD_PROVISIONER=aws`); see [aws.md](aws.md). Manually started
+afterwards (`GOLOAD_PROVISIONER=aws`); see `internal/provision/aws.go` for what it needs. Manually started
 workers and provisioned ones can be mixed: idle connected workers are used
 first.
 

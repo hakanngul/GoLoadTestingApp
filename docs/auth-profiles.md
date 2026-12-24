@@ -77,8 +77,8 @@ target:
 auth:
   profile: example-stage-member
 steps:
-  - name: GET SlotGameStatsByMember
-    path: /v1/GetSlotGameStatsByMember?memberId=12874686&isYearly=1
+  - name: GET order history
+    path: /v1/orders?limit=20
     headers:
       token: "{{token}}"
       Authorization: "{{basic_auth}}"
@@ -212,11 +212,11 @@ login'ini düşürür. Bilinmeyen ortam adı `400` döner; kapalı bir ortam den
     "method": "POST",
     "url": "https://api.stage.example.com/auth/login",
     "headers": {"Authorization": "{{basic_auth}}", "Content-Type": "application/json"},
-    "body": "{\"loginName\":\"{{username}}\",\"password\":\"{{password}}\",\"refreshtoken\":\"true\"}",
+    "body": "{\"username\":\"{{username}}\",\"password\":\"{{password}}\"}",
     "extract": [{"var": "token", "from": "json", "expr": "data.token"}],
     "expect_status": 200
   },
-  "accounts": [{"username": "12874686", "password": "…"}],
+  "accounts": [{"username": "stage-user", "password": "…"}],
   "secret_vars": {"basic_auth": "Basic …"},
   "failure": {"permanent_status": [429, 423], "permanent_body": ["captchaRequired"], "retries": 2, "between_accounts_ms": 1000},
   "ttl_seconds": 1800

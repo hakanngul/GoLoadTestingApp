@@ -108,16 +108,16 @@ test('Quick mode carries the target switches over and rejects a per-step overrid
 
 test('redirectLines shortens URLs on the first request origin', () => {
   const step = {
-    url: 'https://www.shop.test/tr/slot',
+    url: 'https://www.shop.test/tr/cart',
     redirects: [
-      { status: 302, method: 'GET', url: 'https://www.shop.test/tr/slot', location: 'https://www.shop.test/tr/slot', cookies_set: ['sid'] },
-      { status: 301, method: 'GET', url: 'https://www.shop.test/tr/slot', location: 'https://cdn.shop.test/x' },
+      { status: 302, method: 'GET', url: 'https://www.shop.test/tr/cart', location: 'https://www.shop.test/tr/cart', cookies_set: ['sid'] },
+      { status: 301, method: 'GET', url: 'https://www.shop.test/tr/cart', location: 'https://cdn.shop.test/x' },
       { status: 307, method: 'POST', url: 'https://cdn.shop.test/x', location: 'https://www.shop.test' },
     ],
   };
   assert.deepEqual(redirectLines(step), [
-    { status: 302, text: 'GET /tr/slot → /tr/slot', cookies: ['sid'] },
-    { status: 301, text: 'GET /tr/slot → https://cdn.shop.test/x', cookies: [] },
+    { status: 302, text: 'GET /tr/cart → /tr/cart', cookies: ['sid'] },
+    { status: 301, text: 'GET /tr/cart → https://cdn.shop.test/x', cookies: [] },
     { status: 307, text: 'POST https://cdn.shop.test/x → /', cookies: [] },
   ]);
   assert.deepEqual(redirectLines({ url: 'https://h.test/' }), []);

@@ -72,7 +72,7 @@ const cfg = () => ({
     },
     {
       name: 'dev',
-      label: 'Dev (dev)',
+      label: 'Dev (test)',
       enabled: true,
       values: { api: 'https://api.dev.example.com', web: 'https://www.dev.example.com', lang: 'en' },
       hosts: [{ from: 'https://api.stage.example.com', to: 'https://api.dev.example.com' }],
@@ -232,7 +232,7 @@ test('applyEnvForm on an existing environment edits label, description, enabled'
 });
 
 test('envLabel, deleteBlock, withoutEnv', () => {
-  assert.equal(envLabel({ name: 'dev', label: ' Dev (dev) ' }), 'Dev (dev)');
+  assert.equal(envLabel({ name: 'dev', label: ' Dev (test) ' }), 'Dev (test)');
   assert.equal(envLabel({ name: 'dev' }), 'dev');
   const c = cfg();
   assert.equal(deleteBlock(c, 'stage'), 'base');
@@ -258,7 +258,7 @@ test('toPutBody drops hosts and profiles, empty values and values of unknown key
   }
   assert.deepEqual(body.environments[1], {
     name: 'dev',
-    label: 'Dev (dev)',
+    label: 'Dev (test)',
     enabled: true,
     values: { api: 'https://api.dev.example.com', web: 'https://www.dev.example.com', lang: 'en' },
   });
@@ -301,7 +301,7 @@ test('validateVarForm: key regex, duplicates, description', () => {
   const keys = ['api', 'web'];
   const ok = (key, oldKey) => validateVarForm({ ...emptyVarForm('url'), key }, { keys, oldKey });
   assert.deepEqual(ok('gateway'), {});
-  assert.deepEqual(ok('customer_internal'), {});
+  assert.deepEqual(ok('user_data'), {});
   assert.deepEqual(ok('a-b_9'), {});
   assert.ok(ok('').key);
   assert.ok(ok('1api').key, 'starts with a letter');

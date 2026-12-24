@@ -53,7 +53,7 @@ const counts = (o = {}) => ({ runs: 0, tests: 0, suites: 0, suite_runs: 0, sched
 const run = (o = {}) => ({
   id: 'r1',
   test_id: 't1',
-  test_name: 'Slots',
+  test_name: 'Carts',
   status: 'passed',
   yaml: 'target:\n  base_url: https://www.stage.example.com/app\n',
   started_at: '2026-11-10T12:00:00Z',
@@ -199,12 +199,12 @@ test('previewGroups lists the first items and what is left', () => {
     dry_run: true,
     deleted: counts({ runs: 12, tests: 2, files: 1 }),
     skipped: { active: 0, pinned: 0, baselines: 0 },
-    runs: Array.from({ length: 8 }, (_, i) => ({ id: `r${i}`, test_name: 'Slots', started_at: '2026-11-10T12:00:00Z', status: 'failed' })),
+    runs: Array.from({ length: 8 }, (_, i) => ({ id: `r${i}`, test_name: 'Carts', started_at: '2026-11-10T12:00:00Z', status: 'failed' })),
     tests: [
-      { id: 't1', name: 'Slots' },
+      { id: 't1', name: 'Carts' },
       { id: 't2', name: 'Gamma' },
     ],
-    files: [{ test_id: 't1', test_name: 'Slots', name: 'users.csv' }],
+    files: [{ test_id: 't1', test_name: 'Carts', name: 'users.csv' }],
     reclaimed: false,
   };
   const groups = previewGroups(res, 5);
@@ -216,9 +216,9 @@ test('previewGroups lists the first items and what is left', () => {
       ['files', 1, 1, 0],
     ],
   );
-  assert.match(groups[0].items[0], /^Slots · .* · failed$/);
-  assert.deepEqual(groups[1].items, ['Slots', 'Gamma']);
-  assert.deepEqual(groups[2].items, ['Slots / users.csv']);
+  assert.match(groups[0].items[0], /^Carts · .* · failed$/);
+  assert.deepEqual(groups[1].items, ['Carts', 'Gamma']);
+  assert.deepEqual(groups[2].items, ['Carts / users.csv']);
 });
 
 test('previewGroups keeps a count without a list (suite runs)', () => {
@@ -363,13 +363,13 @@ test('pinned, baseline and active runs are not selectable unless included', () =
 
 test('testRows counts runs and schedules per test', () => {
   const tests = [
-    { id: 't1', name: 'Slots', files: [{ name: 'a.csv', size: 1 }], last_run: { started_at: '2026-11-10T12:00:00Z' }, baseline_run_id: 'r1' },
+    { id: 't1', name: 'Carts', files: [{ name: 'a.csv', size: 1 }], last_run: { started_at: '2026-11-10T12:00:00Z' }, baseline_run_id: 'r1' },
     { id: 't2', name: 'Gamma', files: null },
   ];
   const runs = [{ test_id: 't1' }, { test_id: 't1' }, { test_id: 't2' }];
   const schedules = [{ test_id: 't1' }, { suite_id: 's1' }];
   const rows = testRows(tests, runs, schedules, 500);
-  assert.deepEqual(rows[0], { id: 't1', name: 'Slots', runs: 2, runsCapped: false, lastRunAt: '2026-11-10T12:00:00Z', files: 1, schedules: 1, hasBaseline: true });
+  assert.deepEqual(rows[0], { id: 't1', name: 'Carts', runs: 2, runsCapped: false, lastRunAt: '2026-11-10T12:00:00Z', files: 1, schedules: 1, hasBaseline: true });
   assert.deepEqual(rows[1], { id: 't2', name: 'Gamma', runs: 1, runsCapped: false, lastRunAt: undefined, files: 0, schedules: 0, hasBaseline: false });
   assert.equal(testRows(tests, runs, schedules, 3)[0].runsCapped, true);
 });

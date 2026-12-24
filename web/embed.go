@@ -1,7 +1,8 @@
 // Package web embeds the built UI (web/dist) into the Go binary.
 //
-// Build the UI first (`make ui` or `pnpm -C web build`); without web/dist
-// the Go build fails with "pattern all:dist: no matching files found".
+// web/dist is committed so that other modules can import package goload.
+// After changing the UI, rebuild it (`make ui`) and commit the result; CI
+// checks that it is current.
 package web
 
 import "embed"

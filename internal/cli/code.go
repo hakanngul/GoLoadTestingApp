@@ -2,10 +2,7 @@ package cli
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"log/slog"
-	"os"
 
 	"github.com/hakanngul/GoLoadTestingApp/internal/codescn"
 	"github.com/hakanngul/GoLoadTestingApp/internal/model"
@@ -13,13 +10,12 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/store"
 )
 
-// loadScenario loads a YAML file, or the registered code scenario of that
-// name when there is no such file.
+// loadScenario returns the registered code scenario named arg, else loads arg
+// as a YAML file. A name wins over a file of the same name (a binary is often
+// called like its scenario); write ./name to force the file.
 func loadScenario(arg string) (*scenario.Scenario, error) {
 	if c, ok := codescn.Lookup(arg); ok {
-		if _, err := os.Stat(arg); errors.Is(err, fs.ErrNotExist) {
-			return scenario.Parse([]byte(c.YAML))
-		}
+		return scenario.Parse([]byte(c.YAML))
 	}
 	return scenario.LoadFile(arg)
 }

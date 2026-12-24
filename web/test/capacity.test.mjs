@@ -55,8 +55,8 @@ const run = (o) => ({
 const runs = [
   run({ peak_vus: 10, peak_rps: 40, summary: sum(400, 0, 1000, { 'GET /': sum(400, 0, 1000) }) }),
   run({ peak_vus: 20, peak_rps: 70, summary: sum(900, 0.005, 2000, { 'GET /': sum(900, 0.005, 2000) }), started_at: '2026-11-19T09:00:00Z' }),
-  run({ peak_vus: 50, peak_rps: 85, status: 'failed', summary: sum(2800, 0, 1800, { 'GET /slot': sum(2800, 0, 1800) }), started_at: '2026-11-19T10:00:00Z' }),
-  run({ peak_vus: 30, peak_rps: 60, summary: sum(1200, 0, 900), host: 'stage.example.com', test_id: 't2', test_name: 'Slots' }),
+  run({ peak_vus: 50, peak_rps: 85, status: 'failed', summary: sum(2800, 0, 1800, { 'GET /cart': sum(2800, 0, 1800) }), started_at: '2026-11-19T10:00:00Z' }),
+  run({ peak_vus: 30, peak_rps: 60, summary: sum(1200, 0, 900), host: 'stage.example.com', test_id: 't2', test_name: 'Search' }),
   run({ peak_vus: 100, peak_rps: 5, status: 'stopped', summary: sum(100) }),
   run({ peak_vus: 5, peak_rps: 9, host: 'other.example.org', summary: sum(200, 0.2) }),
 ];
@@ -78,7 +78,7 @@ test('domainOptions and testOptions', () => {
   );
   assert.deepEqual(testOptions(runs), [
     { id: 't1', name: 'Home' },
-    { id: 't2', name: 'Slots' },
+    { id: 't2', name: 'Search' },
   ]);
 });
 
@@ -152,7 +152,7 @@ test('endpointRows: per step and domain, slowest first', () => {
   assert.deepEqual(
     rows.map((r) => [r.step, r.domain, r.runs, r.requests, r.p95Ms]),
     [
-      ['GET /slot', 'stage.example.com', 1, 1800, 2800],
+      ['GET /cart', 'stage.example.com', 1, 1800, 2800],
       ['GET /', 'stage.example.com', 2, 3000, 650],
     ],
   );

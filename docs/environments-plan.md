@@ -18,7 +18,7 @@ Dört iş, bu sırayla:
   eklenebilir (ör. finance).
 - **prod** tanımlanır ama adresleri bilinmiyor: **kapalı** ve eşlemesiz kalır. Prod çalışması,
   adresler ve izinler alındıktan sonra ayrıca yapılacak.
-- dev adresleri Locust'taki `locustfiles/utils/hosts.py` ile aynı.
+- dev adresleri örnek değerlerdir; her kurulum kendi adreslerini yazar.
 
 ## İş 2: Ortamlar
 
@@ -34,7 +34,7 @@ Dört iş, bu sırayla:
   test nasıl yazıldıysa öyle çalışır (eşleme yok).
 - **Diğer ortamlar** (dev, finance, prod, ...): iki eşleme listesi taşır:
   - **Adres eşlemesi**: `https://api.stage.example.com` → `https://api.dev.example.com`
-    (şema + host [+ port]; yol korunur, ör. `news…/api` → `news…/api`).
+    (şema + host [+ port]; yol korunur, ör. `orders…/api` → `orders…/api`).
   - **Auth profili eşlemesi**: `example-stage-member` → `example-dev-member`.
 - Bir ortam **açık** ya da **kapalı** olabilir. Kapalı ortam koşum diyaloğunda seçilemez.
 - Varsayılan ortam: arayüzde ön seçili olan ve ortam belirtilmeyen koşumların (eski
@@ -89,7 +89,7 @@ adresler. Dokümana yazılır.
 | Ad | Durum | Eşleme |
 |---|---|---|
 | stage | açık, temel, varsayılan | yok |
-| dev | açık | `hosts.py` dev adresleri (8 servis); profil eşlemesi boş |
+| dev | açık | örnek dev adresleri (8 servis); profil eşlemesi boş |
 | prod | **kapalı** | boş (adresler bilinmiyor) |
 
 dev için test hesabı / auth profili yok: dev'de profil kullanan testler, `example-dev-*`

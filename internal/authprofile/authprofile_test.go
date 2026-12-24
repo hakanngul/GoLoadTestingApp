@@ -718,7 +718,7 @@ func TestValidateEnvironments(t *testing.T) {
 	}
 }
 
-// A failed login names what the server answered (Example answers 200 with
+// A failed login names what the server answered (some APIs answer 200 with
 // a statusCode / exception list), and a profile's SkipSeconds shortens the
 // skip after a permanent failure.
 func TestLoginErrorShowsResponseAndSkipSeconds(t *testing.T) {
@@ -748,9 +748,9 @@ func TestLoginErrorShowsResponseAndSkipSeconds(t *testing.T) {
 
 func TestRespSummary(t *testing.T) {
 	cases := []struct{ body, want string }{
-		{`{"statusCode":429,"exceptionInfo":null,"data":null}`, "HTTP 200, statusCode 429"},
-		{`{"statusCode":400,"exceptionInfoList":[{"code":"300","message":"Hesabın bloke edilmiştir."}]}`,
-			"HTTP 200, statusCode 400, code 300, message Hesabın bloke edilmiştir."},
+		{`{"statusCode":429,"exception":null,"data":null}`, "HTTP 200, statusCode 429"},
+		{`{"statusCode":400,"exceptions":[{"code":"300","message":"Hesap kilitli."}]}`,
+			"HTTP 200, statusCode 400, code 300, message Hesap kilitli."},
 		{`not json, "token":"abc123secret"`, `HTTP 200, not json, "token":"***"`},
 	}
 	for _, c := range cases {
