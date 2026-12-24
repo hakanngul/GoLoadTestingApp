@@ -2,7 +2,7 @@
 // rest, search by words, filter by area, group into sections.
 //
 // Test names follow "<Area> · <Package> · <Name>", e.g. "UI · Billing · Alpha"
-// or "API · Customer · Member · Member/Get" (everything after the package is the
+// or "API · Accounts · Profile · Profile/Get" (everything after the package is the
 // name). A name without " · " belongs to no area ("Other").
 //
 // Everything here is pure (no React, no storage access) so it can be tested with node.

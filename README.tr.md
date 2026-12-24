@@ -442,8 +442,8 @@ Login tanımı, hesaplar ve gizli değerler sunucuda tutulur (**Settings › Aut
 ```yaml
 auth: {profile: example-stage-member}
 steps:
-  - name: GET /Member/Get
-    path: /Member/Get
+  - name: GET /me
+    path: /me
     headers: {token: "{{token}}", Authorization: "{{basic_auth}}"}
 ```
 
@@ -473,7 +473,7 @@ Testler **temel ortam** (stage) için yazılır. Aynı testi başka bir ortamda 
 - **Testte kullanım:** `{{env.ANAHTAR}}`, ör. `base_url: "{{env.api}}"` ya da `path: "/x?lang={{env.lang}}"`. Koşum başlarken seçilen ortamın değeri yazılır. Tanımsız anahtar ya da o ortamda boş değer varsa koşum başlamaz.
 - **Eski testler:** stage adresini doğrudan yazan testler de çalışır: stage dışı bir ortamda, aynı satırdaki adres kullanılır.
 - **Güvenlik:** Temel olmayan bir ortamda, testin gideceği bir adres eşlenmemişse koşum **başlamaz** (diyalog bunu önceden uyarır). Böylece "dev seçtim, stage'e gitti" olmaz. Auth profilinin ortamları **Ayarlar → Auth profilleri**'nden yönetilir: profilin o ortam için sekmesinde hesaplar ve gizli değerler yoksa koşum başlamaz (bkz. [docs/auth-profiles.md](docs/auth-profiles.md#ortamlar)). Sunucunun hedef izin listesi (`GOLOAD_ALLOWED_TARGETS`) ayrıca uygulanır: ortak sunucuda dev adreslerinin de listeye eklenmesi gerekir.
-- **Başlangıçta:** stage (temel, varsayılan), dev (Locust `hosts.py` adresleri, auth profillerinin dev hesapları henüz yok) ve prod (**kapalı**, adresler bilinmiyor) tanımlıdır.
+- **Başlangıçta:** stage (temel, varsayılan), dev (örnek adresler) ve prod (**kapalı**, adresler bilinmiyor) tanımlıdır.
 - Koşum sayfasında ve koşum listesinde ortam rozeti görünür. Koşumun donmuş YAML'ı ortamın değerleriyle oluşmuş adresleri içerir.
 - Değiştirilmeyenler: CSV dosyalarının içeriği ve `{{değişken}}` ile sonradan oluşan adresler. `{{env.*}}` kullanan dosyalar CLI'daki `run`/`try` ile çalışmaz (sunucu gerekir).
 - API: `GET/PUT /api/environments`; koşum başlatırken `POST /api/tests/{id}/runs` gövdesinde `"environment": "dev"`.

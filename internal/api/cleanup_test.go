@@ -235,7 +235,7 @@ func wantIDs(t *testing.T, what string, got, want []string) {
 
 func TestCleanupSummary(t *testing.T) {
 	e := newCleanupEnv(t, func(c *Config) { c.AllowReset = true; c.Retention = 90 * 24 * time.Hour })
-	a := e.test(t, "Stage - Slots", "stage.example.com", "users.csv")
+	a := e.test(t, "Stage - Carts", "stage.example.com", "users.csv")
 	b := e.test(t, "Checkout", "www.shop.example", "")
 	e.file(t, a, "users.csv", "id\n1\n")
 	e.file(t, a, "old.csv", "0123456789") // 10 bytes, unused
@@ -289,7 +289,7 @@ func TestCleanupSummary(t *testing.T) {
 	}
 
 	top := e.summary(t).TopTests
-	if len(top) != 2 || top[0].TestID != a.ID || top[0].Name != "Stage - Slots" || top[0].Runs != 4 ||
+	if len(top) != 2 || top[0].TestID != a.ID || top[0].Name != "Stage - Carts" || top[0].Runs != 4 ||
 		top[0].RunSeconds != 160 || top[0].EstBytes != 160*4096 || top[1].TestID != b.ID || top[1].RunSeconds != 10 {
 		t.Fatalf("top_tests = %+v", top)
 	}
@@ -1010,9 +1010,9 @@ func (e *cleanupEnv) export(t *testing.T, query string) (*httptest.ResponseRecor
 
 func TestExport(t *testing.T) {
 	e := newCleanupEnv(t)
-	a := e.test(t, "Stage - Slots", "stage.example", "users.csv")
+	a := e.test(t, "Stage - Carts", "stage.example", "users.csv")
 	b := e.test(t, "Checkout", "shop.example", "")
-	c := e.test(t, "Stage / Slots", "other.example", "") // same slug as a
+	c := e.test(t, "Stage / Carts", "other.example", "") // same slug as a
 	e.file(t, a, "users.csv", "id,name\n1,x\n")
 	e.file(t, a, "other.csv", "9")
 	su := e.suite(t, "Smoke", a, b)
@@ -1037,12 +1037,12 @@ func TestExport(t *testing.T) {
 	slices.Sort(names)
 	wantIDs(t, "entries", names, []string{
 		"auth_profiles.json", "environments.json", "manifest.json", "schedules.json", "suites.json",
-		"tests/Checkout.yaml", "tests/Stage-Slots.yaml", "tests/Stage-Slots/other.csv", "tests/Stage-Slots/users.csv",
+		"tests/Checkout.yaml", "tests/Stage-Carts.yaml", "tests/Stage-Carts/other.csv", "tests/Stage-Carts/users.csv",
 	})
-	if string(files["tests/Stage-Slots.yaml"]) != a.YAML || string(files["tests/Checkout.yaml"]) != b.YAML {
+	if string(files["tests/Stage-Carts.yaml"]) != a.YAML || string(files["tests/Checkout.yaml"]) != b.YAML {
 		t.Fatal("yaml differs")
 	}
-	if string(files["tests/Stage-Slots/users.csv"]) != "id,name\n1,x\n" || string(files["tests/Stage-Slots/other.csv"]) != "9" {
+	if string(files["tests/Stage-Carts/users.csv"]) != "id,name\n1,x\n" || string(files["tests/Stage-Carts/other.csv"]) != "9" {
 		t.Fatal("data file differs")
 	}
 	var man struct {
@@ -1068,7 +1068,7 @@ func TestExport(t *testing.T) {
 	var suites []model.Suite
 	mustUnmarshal(t, files["suites.json"], &suites)
 	if len(suites) != 1 || suites[0].Name != "Smoke" || len(suites[0].Items) != 2 ||
-		suites[0].Items[0].TestID != a.ID || suites[0].Items[0].TestName != "Stage - Slots" || suites[0].Items[1].TestName != "Checkout" {
+		suites[0].Items[0].TestID != a.ID || suites[0].Items[0].TestName != "Stage - Carts" || suites[0].Items[1].TestName != "Checkout" {
 		t.Fatalf("suites.json = %+v", suites)
 	}
 	var schedules []model.Schedule
@@ -1079,7 +1079,7 @@ func TestExport(t *testing.T) {
 
 	// Every test: duplicate names get a number.
 	_, files = e.export(t, "")
-	if _, ok := files["tests/Stage-Slots-2.yaml"]; !ok || len(files) != 5+3+2 {
+	if _, ok := files["tests/Stage-Carts-2.yaml"]; !ok || len(files) != 5+3+2 {
 		t.Fatalf("all entries = %d", len(files))
 	}
 	mustUnmarshal(t, files["suites.json"], &suites)

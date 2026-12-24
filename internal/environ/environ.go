@@ -49,10 +49,9 @@ const RefPrefix = "{{env."
 // environment to run: the server's, not a file run).
 func HasRefs(src string) bool { return refRE.MatchString(src) }
 
-// Defaults is the configuration used until one is saved, after the Locust
-// project's locustfiles/utils/hosts.py: one url variable per service with
-// the stage (base, default) and dev addresses, and prod disabled and empty
-// (its addresses are not known yet). Auth profiles hold their own
+// Defaults is the configuration used until one is saved: example services
+// with one url variable each, their stage (base, default) and dev addresses,
+// and prod disabled and empty (its addresses are yours to fill in). Auth profiles hold their own
 // per-environment logins (model.AuthProfile.Environments), so there are no
 // profile variables.
 func Defaults() model.EnvironmentConfig {
@@ -61,11 +60,11 @@ func Defaults() model.EnvironmentConfig {
 		{"web", "Web site (UI tests)", "https://www.stage.example.com", "https://www.dev.example.com"},
 		{"api", "Site API", "https://api.stage.example.com", "https://api.dev.example.com"},
 		{"catalog", "Catalog API", "https://catalog.stage.example.com", "https://catalog.dev.example.com"},
-		{"gateway", "Gateway", "https://gateway.stage.example.com", "https://gateway.dev.example.com"},
-		{"news", "News API", "https://news.stage.example.com", "https://news.dev.example.com"},
-		{"feed", "Feed API", "https://feed.stage.example.com", "https://feed.dev.example.com"},
-		{"customer_internal", "Customer internal API", "https://customer-internal-api.stage.example.com", "https://customer-internal-api.dev.example.com"},
-		{"comment", "Comment API", "https://comment-api.stage.example.com", "https://comment-api.dev.example.com"},
+		{"auth", "Auth API", "https://auth.stage.example.com", "https://auth.dev.example.com"},
+		{"orders", "Orders API", "https://orders.stage.example.com", "https://orders.dev.example.com"},
+		{"search", "Search API", "https://search.stage.example.com", "https://search.dev.example.com"},
+		{"payments", "Payments API", "https://payments.stage.example.com", "https://payments.dev.example.com"},
+		{"reviews", "Reviews API", "https://reviews.stage.example.com", "https://reviews.dev.example.com"},
 	}
 	cfg := model.EnvironmentConfig{Version: model.EnvironmentConfigVersion, Default: "stage"}
 	stage := map[string]string{}
@@ -77,7 +76,7 @@ func Defaults() model.EnvironmentConfig {
 	cfg.Environments = []model.Environment{
 		{Name: "stage", Label: "Stage", Description: "Testler stage için yazılır ve burada olduğu gibi çalışır.",
 			Enabled: true, Base: true, Values: stage},
-		{Name: "dev", Label: "Dev (dev)", Description: "Adresler Locust projesindeki locustfiles/utils/hosts.py dosyasından.",
+		{Name: "dev", Label: "Dev", Description: "Örnek adresler: kendi dev adreslerinizle değiştirin.",
 			Enabled: true, Values: dev},
 		{Name: "prod", Label: "Prod", Description: "Kapalı: prod adresleri ve test izni henüz belli değil.",
 			Enabled: false, Values: map[string]string{}},
@@ -102,10 +101,17 @@ func NormalizeOrigin(s string) (string, error) {
 	return scheme + "://" + strings.ToLower(u.Host), nil
 }
 
-// legacyKeys names the services of hosts.py by the first label of their
-// stage host, for upgrading version 0/1 configurations.
-var legacyKeys = map[string]string{
-	"www": "web", "catalog": "catalog", "customer-internal-api": "customer_internal", "comment-api": "comment",
+// legacyKey names a service by the first label of its stage host, for
+// upgrading version 0/1 configurations: "www" is "web", and "user-data-api"
+// is "user_data".
+func legacyKey(label string) string {
+	if label == "www" {
+		return "web"
+	}
+	if name := strings.TrimSuffix(label, "-api"); name != label && name != "" {
+		return strings.ReplaceAll(name, "-", "_")
+	}
+	return label
 }
 
 // upgrade turns a version 0/1 configuration (per-environment from→to
@@ -148,11 +154,7 @@ func upgrade(cfg *model.EnvironmentConfig) {
 			}
 			k, ok := keyOf["u:"+from]
 			if !ok {
-				label := strings.SplitN(hostOf(from), ".", 2)[0]
-				if alias, ok := legacyKeys[label]; ok {
-					label = alias
-				}
-				k = newKey(label)
+				k = newKey(legacyKey(strings.SplitN(hostOf(from), ".", 2)[0]))
 				keyOf["u:"+from] = k
 				cfg.Variables = append(cfg.Variables, model.EnvVar{Key: k, Type: model.EnvVarURL})
 				if baseIdx >= 0 {

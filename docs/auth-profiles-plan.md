@@ -1,6 +1,6 @@
 # Auth profilleri: uygulama planı
 
-Durum: F0-F5 uygulandı (kararlar önerilen şekilde alındı). F6 (Example geçişi) DB kopyasında denendi, gerçek DB'ye uygulanmadı.
+Durum: F0-F5 uygulandı (kararlar önerilen şekilde alındı). F6 (mevcut testlerin geçişi) isteğe bağlı.
 
 İlgili: [backlog.md](backlog.md) (yedek hesaba geçiş maddesi bu planın içinde çözülür).
 
@@ -55,19 +55,19 @@ login:
   method: POST
   url: https://api.stage.example.com/auth/login     # tam URL, allowlist kontrollü
   headers: {Authorization: "{{basic_auth}}", Content-Type: application/json}
-  body: '{"loginName":"{{username}}","password":"{{password}}","refreshtoken":"true"}'
+  body: '{"username":"{{username}}","password":"{{password}}"}'
   extract: [{var: token, from: json, expr: data.token}]   # cookie'ler de saklanır (web login)
   success: [{type: status, value: "200"}]
 accounts:                     # sırayla fallback
-  - {username: "12874686", password: ***}
-  - {username: "yedek1",   password: ***}
+  - {username: "stage-user", password: ***}
+  - {username: "stage-user-2", password: ***}
 secret_vars:                  # step'lerde {{basic_auth}}
   basic_auth: ***
 failure:
   permanent:                  # bu durumda aynı hesap tekrar denenmez, sıradakine geçilir
     - {type: status, value: "429"}
     - {type: json, expr: statusCode, value: "429"}
-    - {type: json, expr: "exceptionInfoList[0].code", op: contains, value: "423"}
+    - {type: json, expr: "exceptions[0].code", op: contains, value: "423"}
   retries: 3                  # geçici hatalar (timeout, 5xx)
   backoff: [1s, 2s]
   between_accounts: 1s
@@ -79,8 +79,8 @@ Test tarafı:
 ```yaml
 auth: {profile: example-stage-member}
 steps:
-  - name: GET /Member/Get
-    path: /Member/Get
+  - name: GET /me
+    path: /me
     headers: {token: "{{token}}", Authorization: "{{basic_auth}}"}
 ```
 
@@ -94,7 +94,7 @@ steps:
 | F3 | Worker dağıtımı | `StartRun` içinde token + cookie; worker → `AuthExpired`, master → `AuthUpdate`. Workerlar şifre görmez. | `proto/cluster.proto`, `cluster` |
 | F4 | UI | Settings › Auth profilleri (liste, form, hesaplar, "Login'i dene", cache durumu, "Token'ı unut"); test editöründe profil seçimi; EN/TR. | `web/src` |
 | F5 | MCP + doküman | `list_auth_profiles` (gizli bilgi yok), guide, `docs/auth-profiles.md`, README. | `mcpserver`, `docs` |
-| F6 | Example geçişi | `example-stage-member` (API token), `example-stage-web` (UI cookie) ve farklı hesaplı profiller; 150 test profile çevrilir, kalan 19 test yüklenir, yavaş tempoda doğrulanır. | GoLoad DB, dönüştürücü |
+| F6 | Mevcut testlerin geçişi | `example-stage-member` (API token), `example-stage-web` (UI cookie) ve farklı hesaplı profiller; testler profile çevrilir, yavaş tempoda doğrulanır. | GoLoad DB, dönüştürücü |
 
 Kabul testi: sahte login sunucusu, 3 testlik paket, 2 worker → login sayısı tam 1;
 401 → 1 yeniden login; kalıcı hata → sıradaki hesap; hesaplar bitti → koşum net hata ile durur.

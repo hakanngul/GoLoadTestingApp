@@ -392,10 +392,10 @@ h3 {
   align-items: center;
   padding: 2px 4px 18px;
 }
-/* The logo is an inline SVG (src/assets/testing-logo.svg) with three colour
-   roles. The lettering takes the palette's brand colour, so picking a palette
-   in Settings recolours the logo; the "T" is white on the dark theme and dark
-   on the light one; the speedometer details stay dark. */
+/* The logo is an inline SVG (src/assets/goload-logo.svg) with three colour
+   roles. The tile takes the palette's brand colour, so picking a palette in
+   Settings recolours the logo; the lettering is white on the dark theme and
+   dark on the light one; the bars on the tile stay dark. */
 .brand-logo-svg {
   display: block;
   max-width: 100%;

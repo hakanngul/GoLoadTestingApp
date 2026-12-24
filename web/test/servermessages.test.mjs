@@ -102,7 +102,7 @@ const IGNORE = [
   [/^status ⟨%d⟩$/, 'bare "status 503" text; a pattern for it would match every message that starts with "status "'],
   [/^data: unknown mode /, 'the scenario validator rejects unknown data modes before a run starts'],
   [/^(error|report): /, 'text of the Slack notification itself (notify/message.go), which is sent to Slack, not shown in the UI'],
-  [/^(Stage|Dev \(dev\)|Prod)$/, 'display names of the built-in environments; proper names that stay as they are'],
+  [/^(Stage|Dev|Prod)$/, 'display names of the built-in environments; proper names that stay as they are'],
   [/^stored ⟨%s⟩: /, 'start-up warning about a stored setting; written to the server log only'],
 ];
 

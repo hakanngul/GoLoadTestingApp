@@ -4,7 +4,7 @@ import type { RunStatus } from '../api/types';
 import { errorText } from '../api/client';
 import { t } from '../i18n/index.ts';
 import { localDecimal } from '../i18n/lang.ts';
-import logoSvg from '../assets/testing-logo.svg?raw';
+import logoSvg from '../assets/goload-logo.svg?raw';
 
 // ---------- icons (inline SVG, 16px, stroke) ----------
 const paths: Record<string, ReactNode> = {
@@ -188,10 +188,10 @@ export function Icon({ name, size = 16 }: { name: keyof typeof paths | string; s
 
 // ---------- brand ----------
 /**
- * The brand logo: src/assets/testing-logo.svg, inlined so its three colour
+ * The brand logo: src/assets/goload-logo.svg, inlined so its three colour
  * roles can follow the theme and the instance palette (see .brand-logo-svg in
- * styles.css): --logo-accent (the lettering), --logo-light (the T) and
- * --logo-dark (the speedometer details).
+ * styles.css): --logo-accent (the tile), --logo-light (the lettering)
+ * and --logo-dark (the bars on the tile).
  */
 export function BrandLogo({ width = 172 }: { width?: number }) {
   return <span className="brand-logo-svg" style={{ width }} dangerouslySetInnerHTML={{ __html: logoSvg }} />;

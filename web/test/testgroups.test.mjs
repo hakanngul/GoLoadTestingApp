@@ -27,8 +27,8 @@ const e = (name, host) => ({ name, host });
 const SAMPLE = [
   e('UI · Billing · Alpha', 'https://stage.example.com'),
   e('UI · Catalog · Gamma'),
-  e('API · Customer · Member · Member/Get', 'https://api.example.com'),
-  e('API · Customer · Member · Member/Add'),
+  e('API · Accounts · Profile · Profile/Get', 'https://api.example.com'),
+  e('API · Accounts · Profile · Profile/Add'),
   e('UI · Payment · Limits (login)'),
   e('UI · Billing · Beta'),
   e('Smoke · Health'),
@@ -42,10 +42,10 @@ test('parseTestName: three segments', () => {
 });
 
 test('parseTestName: four segments keep the tail as the name', () => {
-  assert.deepEqual(parseTestName('API · Customer · Member · Member/Get'), {
+  assert.deepEqual(parseTestName('API · Accounts · Profile · Profile/Get'), {
     area: 'API',
-    pkg: 'Customer',
-    rest: 'Member · Member/Get',
+    pkg: 'Accounts',
+    rest: 'Profile · Profile/Get',
   });
 });
 
@@ -93,13 +93,13 @@ test('multi-word search: every word must match, in any order', () => {
     [],
   );
   assert.deepEqual(
-    filterTests(SAMPLE, 'member/get api', 'all').map((x) => x.name),
-    ['API · Customer · Member · Member/Get'],
+    filterTests(SAMPLE, 'profile/get api', 'all').map((x) => x.name),
+    ['API · Accounts · Profile · Profile/Get'],
   );
 });
 
 test('search covers the full name including area and package', () => {
-  assert.equal(filterTests(SAMPLE, 'customer', 'all').length, 2);
+  assert.equal(filterTests(SAMPLE, 'accounts', 'all').length, 2);
   assert.equal(filterTests(SAMPLE, 'ui · billing', 'all').length, 2);
 });
 
@@ -109,8 +109,8 @@ test('search covers the target host when known', () => {
     ['UI · Billing · Alpha'],
   );
   assert.deepEqual(
-    filterTests(SAMPLE, 'api.example.com member', 'all').map((x) => x.name),
-    ['API · Customer · Member · Member/Get'],
+    filterTests(SAMPLE, 'api.example.com profile', 'all').map((x) => x.name),
+    ['API · Accounts · Profile · Profile/Get'],
   );
   assert.equal(matchesTokens(e('x'), ['example']), false);
 });
@@ -144,7 +144,7 @@ test('area filter combines with the search', () => {
 
 test('areaCounts follow the search, not the area filter', () => {
   assert.deepEqual(areaCounts(SAMPLE, ''), { all: 9, UI: 4, API: 3, other: 2 });
-  assert.deepEqual(areaCounts(SAMPLE, 'member'), { all: 2, UI: 0, API: 2, other: 0 });
+  assert.deepEqual(areaCounts(SAMPLE, 'profile'), { all: 2, UI: 0, API: 2, other: 0 });
   assert.deepEqual(areaCounts([], 'x'), { all: 0, UI: 0, API: 0, other: 0 });
 });
 
@@ -189,11 +189,11 @@ test('groupTests: packages alphabetically, rows by the remaining name, counts ad
   // The package-less row comes first, then the packages.
   assert.deepEqual(
     api.packages.map((p) => p.pkg),
-    ['', 'Customer'],
+    ['', 'Accounts'],
   );
   assert.deepEqual(
     api.packages[1].rows.map((r) => r.rest),
-    ['Member · Member/Add', 'Member · Member/Get'],
+    ['Profile · Profile/Add', 'Profile · Profile/Get'],
   );
   assert.equal(
     groups.reduce((n, g) => n + g.count, 0),
@@ -253,16 +253,16 @@ test('parseViewMode: grouped unless flat', () => {
 });
 
 test('URL view: read, write, and the URL wins over the saved area', () => {
-  assert.deepEqual(readViewParams(new URLSearchParams('q=bet&area=UI')), { q: 'bet', area: 'UI' });
+  assert.deepEqual(readViewParams(new URLSearchParams('q=cart&area=UI')), { q: 'cart', area: 'UI' });
   assert.deepEqual(readViewParams(new URLSearchParams('area=nope')), { q: undefined, area: undefined });
 
   assert.deepEqual(initialView(new URLSearchParams(''), 'API'), { q: '', area: 'API' });
-  assert.deepEqual(initialView(new URLSearchParams('q=bet'), 'API'), { q: 'bet', area: 'all' });
-  assert.deepEqual(initialView(new URLSearchParams('q=bet&area=UI'), 'API'), { q: 'bet', area: 'UI' });
+  assert.deepEqual(initialView(new URLSearchParams('q=cart'), 'API'), { q: 'cart', area: 'all' });
+  assert.deepEqual(initialView(new URLSearchParams('q=cart&area=UI'), 'API'), { q: 'cart', area: 'UI' });
   assert.deepEqual(initialView(new URLSearchParams('area=other'), 'API'), { q: '', area: 'other' });
 
-  const p = writeViewParams(new URLSearchParams('tab=x'), 'ui bet', 'UI');
-  assert.equal(p.get('q'), 'ui bet');
+  const p = writeViewParams(new URLSearchParams('tab=x'), 'ui cart', 'UI');
+  assert.equal(p.get('q'), 'ui cart');
   assert.equal(p.get('area'), 'UI');
   assert.equal(p.get('tab'), 'x');
   const clean = writeViewParams(p, '  ', 'all');

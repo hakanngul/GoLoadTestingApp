@@ -18,7 +18,7 @@ import (
 
 const cookieSecret = "s3cr3t-cookie-value-0123456789"
 
-// cookieGate answers /tr/slot with a 302 to itself plus a cookie until
+// cookieGate answers /tr/cart with a 302 to itself plus a cookie until
 // the cookie comes back (the reported site), and /out with a 301 to the
 // same path on a second server reached as "localhost" (another host).
 func cookieGate(t *testing.T) (srv *httptest.Server, otherURL string, otherHits *atomic.Int64) {
@@ -36,14 +36,14 @@ func cookieGate(t *testing.T) (srv *httptest.Server, otherURL string, otherHits 
 	otherURL = "http://localhost:" + u.Port()
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/tr/slot":
+		case "/tr/cart":
 			if _, err := r.Cookie("sid"); err != nil {
 				http.SetCookie(w, &http.Cookie{Name: "sid", Value: cookieSecret, Path: "/", HttpOnly: true})
-				w.Header().Set("Location", "/tr/slot")
+				w.Header().Set("Location", "/tr/cart")
 				w.WriteHeader(http.StatusFound)
 				return
 			}
-			fmt.Fprint(w, "slots")
+			fmt.Fprint(w, "carts")
 		case "/out":
 			http.Redirect(w, r, otherURL+"/out", http.StatusMovedPermanently)
 		default:
@@ -56,25 +56,25 @@ func cookieGate(t *testing.T) (srv *httptest.Server, otherURL string, otherHits 
 
 func TestShowsRedirectHopsAndCookieNames(t *testing.T) {
 	srv, _, _ := cookieGate(t)
-	sc := parse(t, srv.URL, "steps:\n  - {name: slot, path: /tr/slot, assert: [{type: status, value: '200'}]}\n  - {name: again, path: /tr/slot}\n")
+	sc := parse(t, srv.URL, "steps:\n  - {name: cart, path: /tr/cart, assert: [{type: status, value: '200'}]}\n  - {name: again, path: /tr/cart}\n")
 	res := Run(context.Background(), sc, Options{})
-	if !res.OK || states(res) != "slot=passed,again=passed" {
+	if !res.OK || states(res) != "cart=passed,again=passed" {
 		t.Fatalf("states = %s hints = %+v", states(res), res.Hints)
 	}
-	slot, again := res.Steps[0], res.Steps[1]
-	if slot.Status != 200 || slot.Body != "slots" || slot.URL != srv.URL+"/tr/slot" || slot.FinalURL != srv.URL+"/tr/slot" || slot.Location != "" {
-		t.Errorf("slot = %+v", slot)
+	cart, again := res.Steps[0], res.Steps[1]
+	if cart.Status != 200 || cart.Body != "carts" || cart.URL != srv.URL+"/tr/cart" || cart.FinalURL != srv.URL+"/tr/cart" || cart.Location != "" {
+		t.Errorf("cart = %+v", cart)
 	}
-	if len(slot.Redirects) != 1 {
-		t.Fatalf("redirects = %+v", slot.Redirects)
+	if len(cart.Redirects) != 1 {
+		t.Fatalf("redirects = %+v", cart.Redirects)
 	}
-	hop := slot.Redirects[0]
-	if hop.Status != 302 || hop.Method != "GET" || hop.URL != srv.URL+"/tr/slot" || hop.Location != srv.URL+"/tr/slot" ||
+	hop := cart.Redirects[0]
+	if hop.Status != 302 || hop.Method != "GET" || hop.URL != srv.URL+"/tr/cart" || hop.Location != srv.URL+"/tr/cart" ||
 		len(hop.CookiesSent) != 0 || strings.Join(hop.CookiesSet, ",") != "sid" {
 		t.Errorf("hop = %+v", hop)
 	}
-	if strings.Join(slot.CookiesSent, ",") != "sid" || len(slot.CookiesSet) != 0 {
-		t.Errorf("slot cookies: sent %v set %v", slot.CookiesSent, slot.CookiesSet)
+	if strings.Join(cart.CookiesSent, ",") != "sid" || len(cart.CookiesSet) != 0 {
+		t.Errorf("cart cookies: sent %v set %v", cart.CookiesSent, cart.CookiesSet)
 	}
 	// The second step of the iteration already holds the cookie.
 	if len(again.Redirects) != 0 || again.Status != 200 || strings.Join(again.CookiesSent, ",") != "sid" || again.FinalURL != "" {
@@ -82,7 +82,7 @@ func TestShowsRedirectHopsAndCookieNames(t *testing.T) {
 	}
 	// A self-redirect that resolves with the cookie is just information.
 	hs := hintsWith(res, "cookie check")
-	if len(res.Hints) != 1 || len(hs) != 1 || hs[0].Level != "info" || hs[0].Step != "slot" || hs[0].Fix != nil ||
+	if len(res.Hints) != 1 || len(hs) != 1 || hs[0].Level != "info" || hs[0].Step != "cart" || hs[0].Fix != nil ||
 		!strings.Contains(hs[0].Message, "(sid)") {
 		t.Fatalf("hints = %+v", res.Hints)
 	}
@@ -98,13 +98,13 @@ func TestShowsRedirectHopsAndCookieNames(t *testing.T) {
 
 func TestCookiesDisabledLoopHint(t *testing.T) {
 	srv, _, _ := cookieGate(t)
-	y := fmt.Sprintf("name: t\ntarget:\n  base_url: %s\n  cookies: false\nload:\n  stages: [{duration: 1s, target: 1}]\nsteps:\n  - {name: slot, path: /tr/slot}\n", srv.URL)
+	y := fmt.Sprintf("name: t\ntarget:\n  base_url: %s\n  cookies: false\nload:\n  stages: [{duration: 1s, target: 1}]\nsteps:\n  - {name: cart, path: /tr/cart}\n", srv.URL)
 	sc, err := scenario.Parse([]byte(y))
 	if err != nil {
 		t.Fatal(err)
 	}
 	res := Run(context.Background(), sc, Options{})
-	if res.OK || res.Steps[0].Status != 302 || !strings.HasPrefix(res.Steps[0].Error, "redirect loop: /tr/slot → /tr/slot") {
+	if res.OK || res.Steps[0].Status != 302 || !strings.HasPrefix(res.Steps[0].Error, "redirect loop: /tr/cart → /tr/cart") {
 		t.Fatalf("step = %+v", res.Steps[0])
 	}
 	hs := hintsWith(res, "enable cookies")

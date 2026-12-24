@@ -621,8 +621,8 @@ var secretFieldRE = regexp.MustCompile(`(?i)("[^"]*(token|password|secret|key|se
 
 // respSummary describes a failed login response for the error message:
 // the HTTP status, and for a JSON body its statusCode / code / message
-// fields (APIs like Example answer 200 with {"statusCode":429} or
-// {"exceptionInfoList":[{"code":"300","message":"..."}]}); otherwise the
+// fields (some APIs answer 200 with {"statusCode":429} or
+// {"exceptions":[{"code":"300","message":"..."}]}); otherwise the
 // start of the body with secret-looking fields blanked.
 func respSummary(tr *httpx.Trace) string {
 	if tr == nil || !tr.Sent {

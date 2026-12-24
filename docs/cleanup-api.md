@@ -25,7 +25,7 @@ writes one audit entry.
   "retention_seconds": 0,            // serve -retention (0 = keep forever)
   "reset_allowed": true,             // serve started with GOLOAD_ALLOW_RESET=1
   "top_tests": [                     // up to 10, most run-seconds first
-    { "test_id": "…", "name": "Stage - Slots", "runs": 12, "run_seconds": 1840, "est_bytes": 7536640 }
+    { "test_id": "…", "name": "Stage - Carts", "runs": 12, "run_seconds": 1840, "est_bytes": 7536640 }
   ]
 }
 ```
