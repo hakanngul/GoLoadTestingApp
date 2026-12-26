@@ -10,10 +10,11 @@
 //		goload.Main()
 //	}
 //
-// The binary then accepts the goloadtest commands:
+// OnStart logs a user in once, Weighted and Mix combine behaviours,
+// User.WebSocket speaks WebSocket, User.Measure times anything else and
+// package grpcload measures gRPC calls.
 //
-// OnStart logs a user in once, Weighted mixes behaviours and User.WebSocket
-// speaks WebSocket.
+// The binary accepts the goloadtest commands:
 //
 //	go run . run browse    # headless, exit code for CI
 //	go run . serve         # web UI and API

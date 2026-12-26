@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"log"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"time"
 
 	"github.com/coder/websocket"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
 func main() {
@@ -38,6 +42,15 @@ func main() {
 			}
 		}
 	})
-	log.Println("demo target on http://localhost:9000")
+	// gRPC, for examples/go/grpc: the standard health service.
+	lis, err := net.Listen("tcp", "127.0.0.1:9001")
+	if err != nil {
+		log.Fatal(err)
+	}
+	g := grpc.NewServer()
+	healthpb.RegisterHealthServer(g, health.NewServer())
+	go func() { log.Fatal(g.Serve(lis)) }()
+
+	log.Println("demo target on http://localhost:9000, gRPC on localhost:9001")
 	log.Fatal(http.ListenAndServe("127.0.0.1:9000", nil))
 }

@@ -141,7 +141,7 @@ const g = (step, status, message, count, first = '2026-01-01T00:00:00Z', last = 
 });
 
 test('error status label and tone', () => {
-  assert.equal(errorStatusLabel(0), 'network/timeout');
+  assert.equal(errorStatusLabel(0), 'no HTTP status');
   assert.equal(errorStatusLabel(503), '503');
   assert.equal(errorStatusTone(0), 'bad');
   assert.equal(errorStatusTone(500), 'bad');

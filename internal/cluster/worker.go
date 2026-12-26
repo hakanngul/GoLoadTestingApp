@@ -379,7 +379,7 @@ func (s *session) execute(ctx context.Context, r *workerRun, msg *pb.StartRun) *
 	xopts := executor.Options{HTTP: httpx.Options{
 		CheckRedirect:     s.w.opts.Allow,
 		RestrictRedirects: s.w.opts.Allow == nil,
-	}}
+	}, WorkerIndex: index, WorkerCount: count}
 	if msg.GetAuth() != nil {
 		g, err := grantFromPB(msg.GetAuth())
 		if err != nil {

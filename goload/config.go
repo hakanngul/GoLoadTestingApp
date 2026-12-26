@@ -3,6 +3,7 @@ package goload
 import (
 	"bytes"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +15,6 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/cli"
 	"github.com/hakanngul/GoLoadTestingApp/internal/codescn"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol"
-	"github.com/hakanngul/GoLoadTestingApp/internal/protocol/httpx"
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
 )
 
@@ -118,14 +118,17 @@ func Threshold(metric, op string, value float64) Option {
 //
 // Without Users or Rate the load is a 10s ramp to 10 users held for 50s.
 func Scenario(name string, fn Func, opts ...Option) {
-	if err := register(name, fn, opts); err != nil {
+	if err := register(name, []UserType{{Name: name, Weight: 1, Run: fn}}, opts); err != nil {
 		panic("goload: " + err.Error())
 	}
 }
 
-func register(name string, fn Func, opts []Option) error {
-	if fn == nil || strings.TrimSpace(name) == "" {
-		return fmt.Errorf("scenario %q: a name and a function are required", name)
+func register(name string, types []UserType, opts []Option) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("a scenario needs a name")
+	}
+	if err := checkTypes(types); err != nil {
+		return fmt.Errorf("scenario %q: %w", name, err)
 	}
 	c := config{
 		headers: map[string]string{},
@@ -134,6 +137,15 @@ func register(name string, fn Func, opts []Option) error {
 	}
 	for _, o := range opts {
 		o(&c)
+	}
+	types = append([]UserType(nil), types...)
+	for i := range types {
+		if types[i].OnStart == nil {
+			types[i].OnStart = c.onStart
+		}
+		if types[i].OnStop == nil {
+			types[i].OnStop = c.onStop
+		}
 	}
 	y, err := c.yaml(name)
 	if err != nil {
@@ -149,9 +161,8 @@ func register(name string, fn Func, opts []Option) error {
 		YAML:     y,
 		DataName: c.dataName,
 		Data:     c.data,
-		New: func(sc *scenario.Scenario, o httpx.Options) (protocol.Executor, func(), error) {
-			e := newExecutor(sc, fn, o)
-			e.onStart, e.onStop = c.onStart, c.onStop
+		New: func(sc *scenario.Scenario, o codescn.Options) (protocol.Executor, func(), error) {
+			e := newExecutor(sc, types, o)
 			return e, e.close, nil
 		},
 	})

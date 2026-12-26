@@ -14,7 +14,7 @@ A load testing framework for Go with a web UI. Describe how a user behaves in Go
 Requires Go 1.24+. The UI is already built into the module.
 
 ```bash
-go get github.com/hakanngul/GoLoadTestingApp/goload@v0.1.0
+go get github.com/hakanngul/GoLoadTestingApp/goload@latest
 ```
 
 ```go
@@ -75,11 +75,33 @@ Open http://localhost:8080. Every scenario shows up as a test: edit its load pro
 | Log out when a user ends | `goload.OnStop` |
 | Test data | `goload.CSV("users.csv", content, goload.Sequential)`, then `u.Var("user")` |
 | Weighted behaviour | `goload.Weighted(goload.Task(9, browse), goload.Task(1, buy))` |
+| Kinds of users | `goload.Mix("store", []goload.UserType{...})` |
 | WebSocket | `u.WebSocket`, then `Send` / `Expect` |
+| gRPC (unary) | `grpc.WithUnaryInterceptor(grpcload.Unary())` |
+| Anything else (SQL, Redis, Kafka, an SDK) | `u.Measure("name", func(ctx context.Context) error)` |
 | Virtual users (closed model) | `goload.Users(goload.Stage(...))` |
 | Arrival rate (open model) | `goload.Rate(goload.Stage(...))` |
 
 A request fails on a transport error, a status of 400 or above (unless `Expect` says otherwise) or a failed `Check`. Requests to hosts other than the base URL are checked against the server's target allowlist.
+
+### Kinds of users
+
+`Weighted` picks a behaviour per iteration. With `Mix` a user keeps its type for life, so only buyers log in:
+
+```go
+goload.Mix("store", []goload.UserType{
+	{Name: "visitor", Weight: 7, Run: visit},
+	{Name: "buyer", Weight: 3, Run: buy, OnStart: login},
+}, goload.BaseURL(url))
+```
+
+The ratio also holds when the load is split over workers. All types share one load profile. Example: [`examples/go/usertypes`](examples/go/usertypes/main.go).
+
+### gRPC and other protocols
+
+`u.Measure` times any Go code and reports it like a request, so a client library is all a new protocol needs. Pass on the `ctx` it gives you. For gRPC, package `goload/grpcload` has an interceptor that measures every unary call made with `u.Context()`. Example: [`examples/go/grpc`](examples/go/grpc/main.go).
+
+The target allowlist only covers HTTP and WebSocket: what your own code connects to is up to you.
 
 ### Test data
 
@@ -112,7 +134,7 @@ The worker port is plaintext by default: keep it on a private network. See [docs
 ## How it works
 
 ```
-Go scenario / YAML ─► engine (open or closed model) ─► HTTP / WebSocket ─► target
+Go scenario / YAML ─► engine (open or closed model) ─► HTTP / WebSocket / your code ─► target
                           │ per-second HDR histograms
                           ▼
         CLI summary · web UI · REST API · MCP        (master ◄─gRPC─ workers)
@@ -135,7 +157,8 @@ GoLoad is a young project. The others are mature, with far larger ecosystems and
 
 Early release (v0.x): the Go API may still change. See the [changelog](CHANGELOG.md).
 
-- HTTP and WebSocket only; no gRPC.
+- Built-in clients: HTTP, WebSocket and unary gRPC. gRPC streams and other protocols need `u.Measure`.
+- User types share one load profile; there are no separate ramps per type.
 - Go scenarios cannot use the server's auth profiles; log in with `OnStart`.
 - In the open model every iteration is a new user, so `OnStart` and `OnStop` run each time.
 - `OnStop` gets at most 10 seconds.

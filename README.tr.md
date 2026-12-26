@@ -46,7 +46,7 @@ go run ./examples/go/checkout run checkout   # headless, CI için çıkış kodu
 
 Arayüz için aynı binary `serve` ile başlatılır (ortam değişkenleri `make serve` ile aynıdır); her senaryo Tests sayfasında görünür. Yük profili ve eşikler arayüzden değiştirilebilir, adımlar koddadır. Worker'lar da aynı binary'yi `worker` komutuyla çalıştırmalıdır.
 
-Ayrıca: `goload.OnStart` / `goload.OnStop` (kullanıcı başına login ve logout), `goload.CSV` (`go:embed` ile gömülen test verisi, `u.Var` ile okunur), `goload.Weighted` / `goload.Task` (ağırlıklı görevler) ve `u.WebSocket`. Örnek: `examples/go/shop`. Başka bir projeye eklemek için `go get github.com/hakanngul/GoLoadTestingApp/goload@v0.1.0`. Sürüm notları: [CHANGELOG.md](CHANGELOG.md).
+Ayrıca: `goload.OnStart` / `goload.OnStop` (kullanıcı başına login ve logout), `goload.CSV` (`go:embed` ile gömülen test verisi, `u.Var` ile okunur), `goload.Weighted` / `goload.Task` (ağırlıklı görevler), `goload.Mix` (ömür boyu aynı kalan kullanıcı tipleri), `u.WebSocket`, `goload/grpcload` (unary gRPC ölçümü) ve `u.Measure` (SQL, Redis, Kafka gibi her Go kodunun ölçümü; hedef allowlist'i bunları kapsamaz). Örnekler: `examples/go/shop`, `examples/go/usertypes`, `examples/go/grpc`. Başka bir projeye eklemek için `go get github.com/hakanngul/GoLoadTestingApp/goload@latest`. Sürüm notları: [CHANGELOG.md](CHANGELOG.md).
 
 Bilinen sınırlar:
 

@@ -33,9 +33,8 @@ const (
 )
 
 type codeExecutor struct {
-	fn        Func
-	onStart   Func
-	onStop    Func
+	types     []UserType
+	assign    *assigner
 	base      string
 	headers   map[string]string
 	timeout   time.Duration
@@ -49,9 +48,11 @@ type codeExecutor struct {
 	names map[string]bool
 }
 
-func newExecutor(sc *scenario.Scenario, fn Func, opts httpx.Options) *codeExecutor {
+func newExecutor(sc *scenario.Scenario, types []UserType, o codescn.Options) *codeExecutor {
+	opts := o.HTTP
 	e := &codeExecutor{
-		fn:      fn,
+		types:   types,
+		assign:  newAssigner(types, o),
 		base:    strings.TrimSuffix(sc.Target.BaseURL, "/"),
 		headers: sc.Target.Headers,
 		timeout: sc.Target.Timeout.Duration,
@@ -113,7 +114,8 @@ func (e *codeExecutor) Iterate(ctx context.Context, vars map[string]string, inte
 	// The session is the virtual user: the engine keeps one per user in the
 	// closed model.
 	session := protocol.SessionFrom(ctx)
-	if session == nil { // open model: this user lives for one iteration
+	fresh := session == nil
+	if fresh { // open model: this user lives for one iteration
 		ctx, session = protocol.EnsureSession(ctx)
 		defer session.Close()
 	}
@@ -121,22 +123,23 @@ func (e *codeExecutor) Iterate(ctx context.Context, vars map[string]string, inte
 	if e.cookies {
 		client.Jar, wsClient.Jar = session, session
 	}
-	u := &User{ctx: ctx, e: e, session: session, client: &client, wsClient: &wsClient,
+	u := &User{typ: e.typeOf(ctx, session, fresh), e: e, session: session, client: &client, wsClient: &wsClient,
 		vars: vars, intended: intended, sink: sink}
+	u.setContext(ctx)
 	defer u.closeSockets()
 	if session.Values[startedKey] == nil {
-		if e.onStart != nil {
-			u.run(e.onStart)
+		if u.typ.OnStart != nil {
+			u.run(u.typ.OnStart)
 			if u.failed || ctx.Err() != nil {
 				return
 			}
 		}
 		u.Store(startedKey, true)
-		if e.onStop != nil {
+		if u.typ.OnStop != nil {
 			session.OnClose(func() { u.stop() })
 		}
 	}
-	u.run(e.fn)
+	u.run(u.typ.Run)
 }
 
 // stop runs OnStop for the user that u was the first iteration of. The run
@@ -145,9 +148,10 @@ func (u *User) stop() {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(u.ctx), stopTimeout)
 	defer cancel()
 	last := *u
-	last.ctx, last.failed, last.sockets, last.vars, last.intended = ctx, false, nil, nil, time.Time{}
+	last.failed, last.sockets, last.vars, last.intended = false, nil, nil, time.Time{}
+	last.setContext(ctx)
 	defer last.closeSockets()
-	last.run(u.e.onStop)
+	last.run(u.typ.OnStop)
 }
 
 // run calls fn and records its error, unless a request already failed.
@@ -207,6 +211,7 @@ func (g *guard) RoundTrip(r *http.Request) (*http.Response, error) {
 type User struct {
 	ctx      context.Context
 	e        *codeExecutor
+	typ      *UserType
 	client   *http.Client
 	vars     map[string]string
 	intended time.Time // scheduled start, until the first request or think
@@ -259,7 +264,7 @@ func (u *User) header() http.Header {
 	return h
 }
 
-// Context is cancelled when the run stops.
+// Context is cancelled when the run stops. UserFrom finds the user in it.
 func (u *User) Context() context.Context { return u.ctx }
 
 // Var returns a value of the current data row (CSV) or one set with SetVar.

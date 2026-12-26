@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.0
+
+- `User.Measure`: time any Go code (SQL, Redis, Kafka, an SDK) as a step.
+- Package `goload/grpcload`: measures unary gRPC calls.
+- `goload.Mix`: virtual users of different types, each with its own hooks; the ratio holds across workers. A test request tries every type.
+- Failures without an HTTP status are labelled "no HTTP status" in the live view, not "network/timeout".
+
+Upgrade the master and the workers together: older workers get the ratio of user types wrong.
+
 ## v0.1.0
 
 First tagged release. The Go API may still change before v1.0.

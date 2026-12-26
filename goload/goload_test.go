@@ -14,11 +14,14 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/hakanngul/GoLoadTestingApp/internal/codescn"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol/executor"
 	"github.com/hakanngul/GoLoadTestingApp/internal/protocol/httpx"
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
 )
+
+func one(fn Func) []UserType { return []UserType{{Name: "u", Weight: 1, Run: fn}} }
 
 func target(t *testing.T) *httptest.Server {
 	t.Helper()
@@ -148,7 +151,7 @@ func TestStepNamesAreBounded(t *testing.T) {
 }
 
 func TestInvalidDefinition(t *testing.T) {
-	if err := register("t-nobase", func(*User) error { return nil }, nil); err == nil {
+	if err := register("t-nobase", one(func(*User) error { return nil }), nil); err == nil {
 		t.Error("a scenario without BaseURL was accepted")
 	}
 }
@@ -156,8 +159,8 @@ func TestInvalidDefinition(t *testing.T) {
 // iterations runs n iterations of one virtual user, as the closed model does.
 func iterations(t *testing.T, n int, base string, fn Func, onStart Func) []string {
 	t.Helper()
-	e := newExecutor(&scenario.Scenario{Target: scenario.Target{BaseURL: base}}, fn, httpx.Options{})
-	e.onStart = onStart
+	e := newExecutor(&scenario.Scenario{Target: scenario.Target{BaseURL: base}},
+		[]UserType{{Weight: 1, Run: fn, OnStart: onStart}}, codescn.Options{})
 	defer e.close()
 	ctx := protocol.WithSession(context.Background(), protocol.NewSession())
 	var got []string
@@ -251,9 +254,11 @@ func TestWebSocket(t *testing.T) {
 
 func TestOnStopRunsWhenTheUserEndsEvenIfStopped(t *testing.T) {
 	s := target(t)
-	e := newExecutor(&scenario.Scenario{Target: scenario.Target{BaseURL: s.URL}},
-		func(u *User) error { u.Get("/a"); return nil }, httpx.Options{})
-	e.onStop = func(u *User) error { u.Get("/logout"); return nil }
+	e := newExecutor(&scenario.Scenario{Target: scenario.Target{BaseURL: s.URL}}, []UserType{{
+		Weight: 1,
+		Run:    func(u *User) error { u.Get("/a"); return nil },
+		OnStop: func(u *User) error { u.Get("/logout"); return nil },
+	}}, codescn.Options{})
 	defer e.close()
 	var got []string
 	sink := func(r protocol.Result) { got = append(got, r.Step) }
@@ -284,11 +289,11 @@ func TestCSVDefinition(t *testing.T) {
 		"path":  CSV("../u.csv", []byte("a\n1\n"), Sequential),
 		"mode":  CSV("u.csv", []byte("a\n1\n"), "sometimes"),
 	} {
-		if err := register("t-csv-"+name, noop, []Option{base, o}); err == nil {
+		if err := register("t-csv-"+name, one(noop), []Option{base, o}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if err := register("t-csv-ok", noop, []Option{base, CSV("u.csv", []byte("a\n1\n"), Unique)}); err != nil {
+	if err := register("t-csv-ok", one(noop), []Option{base, CSV("u.csv", []byte("a\n1\n"), Unique)}); err != nil {
 		t.Error(err)
 	}
 }
