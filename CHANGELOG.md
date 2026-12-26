@@ -5,6 +5,7 @@
 - `User.Measure`: time any Go code (SQL, Redis, Kafka, an SDK) as a step.
 - Package `goload/grpcload`: measures unary gRPC calls.
 - `goload.Mix`: virtual users of different types, each with its own hooks; the ratio holds across workers. A test request tries every type.
+- Benchmark against k6 and Locust (`docs/benchmark.md`), godoc examples, a contributing guide and binaries attached to releases.
 - Failures without an HTTP status are labelled "no HTTP status" in the live view, not "network/timeout".
 
 Upgrade the master and the workers together: older workers get the ratio of user types wrong.

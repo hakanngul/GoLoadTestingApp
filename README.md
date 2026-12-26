@@ -151,6 +151,8 @@ Go scenario / YAML ─► engine (open or closed model) ─► HTTP / WebSocket 
 | Scenarios in | Go or YAML | Python | Java, Kotlin, Scala, JS/TS | JavaScript/TypeScript |
 | Web UI | Built in | Built in | HTML reports | Terminal, optional dashboard |
 
+On one CPU core GoLoad generated about 2 times the requests of k6 and 4.8 times those of Locust in a simple HTTP test: [benchmark, method and limits](docs/benchmark.md).
+
 GoLoad is a young project. The others are mature, with far larger ecosystems and many more protocols; use them when you need that.
 
 ## Status and limits
@@ -162,7 +164,6 @@ Early release (v0.x): the Go API may still change. See the [changelog](CHANGELOG
 - Go scenarios cannot use the server's auth profiles; log in with `OnStart`.
 - In the open model every iteration is a new user, so `OnStart` and `OnStop` run each time.
 - `OnStop` gets at most 10 seconds.
-- Throughput has not been benchmarked against other tools.
 - More than 100 distinct step names are grouped as `(other)`.
 
 ## Development
@@ -172,7 +173,7 @@ make ui      # rebuild web/dist (needs Node 22 and pnpm 10); commit the result
 make test
 ```
 
-More: [database](docs/database.md) · [security](docs/security.md) · [MCP](docs/mcp.md) · [auth profiles](docs/auth-profiles.md)
+See [CONTRIBUTING.md](CONTRIBUTING.md). More: [benchmark](docs/benchmark.md) · [database](docs/database.md) · [security](docs/security.md) · [MCP](docs/mcp.md) · [auth profiles](docs/auth-profiles.md)
 
 ## License
 
