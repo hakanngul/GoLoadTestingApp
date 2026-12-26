@@ -13,7 +13,7 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
 )
 
-// runCode tries one iteration of a Go scenario. Its steps are only known as
+// runCode tries one iteration of a Go scenario (of each of its user types). Its steps are only known as
 // they run, and requests are not traced.
 func runCode(ctx context.Context, sc *scenario.Scenario, opts Options, res model.TryResult,
 	started time.Time, hints []model.TryHint) model.TryResult {
@@ -36,24 +36,35 @@ func runCode(ctx context.Context, sc *scenario.Scenario, opts Options, res model
 	ictx, cancel := context.WithTimeout(codescn.WithoutThink(ctx), opts.Timeout)
 	defer cancel()
 	ok := true
-	vars := maps.Clone(opts.Vars)
-	if vars == nil {
-		vars = map[string]string{}
+	types := []string{""}
+	if t, isTyped := ex.(codescn.Typed); isTyped {
+		types = t.UserTypes()
 	}
-	ex.Iterate(ictx, vars, time.Now(), func(r protocol.Result) {
-		st := model.TryStep{Name: r.Step, Kind: "http", State: model.TryPassed,
-			Status: r.Status, DurationMs: ms(r.Latency), Bytes: r.Bytes}
-		if r.Err != nil {
-			st.State, st.Error, ok = model.TryFailed, r.Err.Error(), false
+	for i, typ := range types {
+		vars := maps.Clone(opts.Vars)
+		if vars == nil {
+			vars = map[string]string{}
 		}
-		st.Index = len(res.Steps)
-		st.RequestHeaders, st.ResponseHeaders = []model.TryHeader{}, []model.TryHeader{}
-		st.Extracted, st.Assertions = []model.TryExtract{}, []model.TryAssertion{}
-		res.Steps = append(res.Steps, st)
-	})
+		before := len(res.Steps)
+		ex.Iterate(codescn.WithUserType(ictx, i), vars, time.Now(), func(r protocol.Result) {
+			st := model.TryStep{Name: r.Step, Kind: "http", State: model.TryPassed,
+				Status: r.Status, DurationMs: ms(r.Latency), Bytes: r.Bytes}
+			if len(types) > 1 {
+				st.Name = typ + ": " + r.Step
+			}
+			if r.Err != nil {
+				st.State, st.Error, ok = model.TryFailed, r.Err.Error(), false
+			}
+			st.Index = len(res.Steps)
+			st.RequestHeaders, st.ResponseHeaders = []model.TryHeader{}, []model.TryHeader{}
+			st.Extracted, st.Assertions = []model.TryExtract{}, []model.TryAssertion{}
+			res.Steps = append(res.Steps, st)
+		})
+		ok = ok && len(res.Steps) > before
+	}
 	if ictx.Err() != nil {
 		hints = append(hints, model.TryHint{Level: "error", Message: "The trial did not finish within " + opts.Timeout.String() + "."})
 		ok = false
 	}
-	return done(ok && len(res.Steps) > 0)
+	return done(ok)
 }

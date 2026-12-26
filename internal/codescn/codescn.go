@@ -17,8 +17,16 @@ import (
 	"github.com/hakanngul/GoLoadTestingApp/internal/scenario"
 )
 
+// Options configures the executor of one run.
+type Options struct {
+	HTTP httpx.Options
+	// WorkerIndex (0-based) and WorkerCount say which share of a distributed
+	// run this process generates; a count of 0 means all of it.
+	WorkerIndex, WorkerCount int
+}
+
 // Factory builds the executor of one run and a function releasing it.
-type Factory func(sc *scenario.Scenario, opts httpx.Options) (protocol.Executor, func(), error)
+type Factory func(sc *scenario.Scenario, opts Options) (protocol.Executor, func(), error)
 
 // Scenario is one registered code scenario.
 type Scenario struct {
@@ -75,3 +83,20 @@ func WithoutThink(ctx context.Context) context.Context {
 
 // NoThink reports whether ctx was marked by WithoutThink.
 func NoThink(ctx context.Context) bool { return ctx.Value(noThinkKey{}) != nil }
+
+// Typed is implemented by executors whose virtual users have types.
+type Typed interface{ UserTypes() []string }
+
+type userTypeKey struct{}
+
+// WithUserType makes iterations run as the i-th of Typed.UserTypes (test
+// requests, which try each type once).
+func WithUserType(ctx context.Context, i int) context.Context {
+	return context.WithValue(ctx, userTypeKey{}, i)
+}
+
+// UserType returns the index set by WithUserType.
+func UserType(ctx context.Context) (int, bool) {
+	i, ok := ctx.Value(userTypeKey{}).(int)
+	return i, ok
+}

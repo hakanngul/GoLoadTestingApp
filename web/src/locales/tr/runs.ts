@@ -321,7 +321,7 @@ const runs: Messages<typeof en> = {
     copyExample: 'Örnek mesajı kopyala',
     copied: 'Kopyalandı',
     copyFailed: 'Kopyalanamadı',
-    network: 'ağ/zaman aşımı',
+    network: 'HTTP durumu yok',
     agoNow: 'şimdi',
     agoSeconds: '{{n}} sn önce',
     agoMinutes: '{{m}} dk {{s}} sn önce',

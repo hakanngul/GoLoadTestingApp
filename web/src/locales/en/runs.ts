@@ -320,7 +320,7 @@ const runs = {
     copyExample: 'Copy example message',
     copied: 'Copied',
     copyFailed: 'Copy failed',
-    network: 'network/timeout',
+    network: 'no HTTP status',
     agoNow: 'now',
     agoSeconds: '{{n}}s ago',
     agoMinutes: '{{m}}m {{s}}s ago',

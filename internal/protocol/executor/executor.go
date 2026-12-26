@@ -36,6 +36,8 @@ type Options struct {
 	// OnAuthFatal, if set, is called (possibly more than once) when Auth
 	// reports that no account can log in, so the caller can end the run.
 	OnAuthFatal func(error)
+	// WorkerIndex and WorkerCount: see codescn.Options.
+	WorkerIndex, WorkerCount int
 }
 
 // New returns an executor for sc and a function that releases idle
@@ -57,7 +59,7 @@ func New(sc *scenario.Scenario, opts Options) (protocol.Executor, func(), error)
 		if !ok {
 			return nil, nil, fmt.Errorf("code scenario %q is not compiled into this binary (master and workers must run the binary that registers it)", sc.Code)
 		}
-		return c.New(sc, opts.HTTP)
+		return c.New(sc, codescn.Options{HTTP: opts.HTTP, WorkerIndex: opts.WorkerIndex, WorkerCount: opts.WorkerCount})
 	}
 	if sc.Auth != nil {
 		return newAuth(sc, opts)

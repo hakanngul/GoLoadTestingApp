@@ -90,3 +90,6 @@ junit*.xml
 # Local database backups (contain test data and secrets)
 backups/
 
+
+# Python (benchmarks/)
+__pycache__/
